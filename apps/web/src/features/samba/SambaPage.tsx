@@ -22,6 +22,7 @@ import {
 } from './types';
 import { Employees } from './Employees';
 import { groupNameError } from './group-policy';
+import { isTreePolicyMode } from './acl-permissions';
 import { Groups } from './Groups';
 import { Shares } from './Shares';
 import { Bindings } from './Bindings';
@@ -174,8 +175,8 @@ export default function SambaPage() {
     event.preventDefault();
     if (!editor) return;
     const args = { ...editor.values };
-    if (editor.action === 'acl.grant' && args.mode === 'write_no_delete' && (!args.inherit || args.path !== '')) {
-      setEditor({ ...editor, error: '禁删模式需从共享根目录应用到全部现有子目录与文件。' });
+    if (editor.action === 'acl.grant' && isTreePolicyMode(args.mode) && (!args.inherit || args.path !== '')) {
+      setEditor({ ...editor, error: '目录保护策略需从共享根目录应用到全部现有子目录与文件。' });
       return;
     }
     if (editor.action === 'group.create') {

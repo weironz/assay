@@ -12,7 +12,7 @@ import {
   primary,
 } from './components';
 import { employeeLabel, type Acl, type Share, type Workspace } from './types';
-import { aclPermissionLabel, aclPermissionOptions } from './acl-permissions';
+import { aclPermissionLabel, aclPermissionOptions, aclScopeLabel } from './acl-permissions';
 
 /** Settings changes use the same authorization, command queue and audit as other writes. */
 function RecycleSettings({ canWrite, confirm }: { canWrite: boolean; confirm: Workspace['confirm'] }) {
@@ -274,7 +274,7 @@ export function Shares({
     .filter((u) => u.manageable !== false)
     .map((u) => ({ value: u.id, label: employeeLabel(u) }));
   const principalName = (sid?: string) =>
-    ({ 'S-1-1-0': '所有人（Everyone）', 'S-1-3-4': '文件所有者权限保护', 'S-1-5-18': 'SYSTEM', 'S-1-5-32-544': 'Administrators' } as Record<string, string>)[sid || ''] ||
+    ({ 'S-1-1-0': '所有人（Everyone）', 'S-1-3-4': '文件所有者（OWNER RIGHTS）', 'S-1-5-18': 'SYSTEM', 'S-1-5-32-544': 'Administrators' } as Record<string, string>)[sid || ''] ||
     snapshot.groups.find((g) => g.sid === sid)?.name ||
     snapshot.users.find((u) => u.sid === sid)?.displayName ||
     sid ||
@@ -371,7 +371,7 @@ export function Shares({
           options: aclPermissionOptions(isGroup, path),
         },
         { name: 'inherit', label: '应用到子目录与文件', type: 'checkbox' },
-        { name: 'normalize_delete_permissions', label: '禁删模式：同时收紧其他非管理授权，防止权限叠加（含独立权限的子目录）', type: 'checkbox' },
+        { name: 'normalize_delete_permissions', label: '目录保护策略（仅本人可改删/禁止删除）：同时收紧其他非管理授权，防止权限叠加（含独立权限的子目录）', type: 'checkbox' },
       ],
       values: {
         share: share?.name,
@@ -717,12 +717,7 @@ export function Shares({
                     },
                     {
                       label: '应用范围',
-                      render: (a) =>
-                        a.inherited
-                          ? '来自上级目录'
-                          : a.inherit
-                            ? '此目录及子目录与文件'
-                            : '仅此目录',
+                      render: (a) => aclScopeLabel(a),
                     },
                   ]}
                 />

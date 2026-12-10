@@ -15,7 +15,7 @@ pub(crate) fn revision(sd: &SecurityDescriptor) -> String {
 pub(crate) fn view(sd: &SecurityDescriptor) -> Value {
     let entries=sd.dacl.as_ref().map(|acl|acl.ace.iter().map(|ace| {
         let simple=match &ace.value {AceValue::AccessAllowed(a)=>Some((a,"allow")),AceValue::AccessDenied(a)=>Some((a,"deny")),_=>None};
-        if let Some((a,effect))=simple {json!({"sid":a.sid.to_string(),"effect":effect,"mask":u32::from_le_bytes(a.access_mask.into_bytes()),"inherited":ace.ace_flags.inherited(),"inherit":ace.ace_flags.object_inherit()||ace.ace_flags.container_inherit()})}
+        if let Some((a,effect))=simple {json!({"sid":a.sid.to_string(),"effect":effect,"mask":u32::from_le_bytes(a.access_mask.into_bytes()),"inherited":ace.ace_flags.inherited(),"inherit":ace.ace_flags.object_inherit()||ace.ace_flags.container_inherit(),"objectInherit":ace.ace_flags.object_inherit(),"containerInherit":ace.ace_flags.container_inherit(),"inheritOnly":ace.ace_flags.inherit_only()})}
         else {json!({"effect":"advanced","details":format!("{:?}",ace.value),"inherited":ace.ace_flags.inherited()})}
     }).collect::<Vec<_>>()).unwrap_or_default();
     json!({"revision":revision(sd),"owner":sd.owner_sid.as_ref().map(ToString::to_string),"group":sd.group_sid.as_ref().map(ToString::to_string),"protected":sd.control.dacl_protected(),"entries":entries})
@@ -90,14 +90,14 @@ pub async fn access(
             revision(&sd) == expected,
             "ACL changed; refresh and review before retrying"
         );
-        if mode == "write_no_delete" {
+        if crate::acl_policy::is_tree_policy(mode) {
             ensure!(
                 inherit,
-                "ACL scope must include existing subdirectories and files for no-delete mode"
+                "ACL scope must include existing subdirectories and files for protected directory policy"
             );
             ensure!(
                 target.path().is_none_or(|path| path.is_empty()),
-                "ACL scope no-delete policy must start at the share root; ancestor delete-child rights require separate review"
+                "ACL scope protected directory policy must start at the share root; ancestor delete-child rights require separate review"
             );
             handle.close().await?;
             return crate::acl_policy::apply(c, &client, &target, sd, &change).await;

@@ -185,7 +185,10 @@ async fn permissions(State(a): State<App>, Query(q): Query<DirectoryPath>) -> Re
 async fn acl_preview(State(a): State<App>, Json(x): Json<Grant>) -> Response {
     let _guard = a.lock.lock().await;
     let result = async {
-        ensure!(x.mode == "write_no_delete", "invalid ACL preview mode");
+        ensure!(
+            acl_policy::is_tree_policy(&x.mode),
+            "invalid ACL preview mode"
+        );
         let mut directory = ad::Directory::connect(&a.c).await?;
         let sid = directory.principal_sid(&x.principal_id, x.group).await?;
         let service = directory.service_sid().await?;
@@ -516,7 +519,7 @@ async fn execute(a: &App, cmd: &Command) -> Result<Value> {
         "acl.grant" | "acl.preview" => {
             let x: Grant = parse(cmd.args.clone())?;
             ensure!(
-                cmd.action != "acl.preview" || x.mode == "write_no_delete",
+                cmd.action != "acl.preview" || acl_policy::is_tree_policy(&x.mode),
                 "invalid ACL preview mode"
             );
             let sid = d.principal_sid(&x.principal_id, x.group).await?;

@@ -158,5 +158,23 @@ class CompanySafety(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError,'Runtime changed'):c.deploy()
                 commands.assert_not_called()
 
+    def test_owner_modify_policy_mode_is_supported_and_unknown_modes_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            ci=SimpleNamespace(state=root,version='1.0.0',receipt=lambda name:{
+                'company-runtime':{'host':'host','directory':'/data/assay','proof':{'runtimeHealthy':True,'backup':'/b','sourceImageIds':{},'runtimeImageIds':{}}},
+                'company-policy':{'proof':{'departments':['finance'],'leaders':['boss'],'leadershipGroup':'company_leadership','policyMode':'owner_modify'}},
+            }[name])
+            with patch.object(company,'Pipeline',return_value=ci), \
+                    patch.object(company,'clean_source'), \
+                    patch.object(company.deployment,'target',return_value=('host','u','/data/assay')), \
+                    patch.dict('os.environ',{'SAMBA_POLICY_DEPARTMENTS':'["finance"]','SAMBA_POLICY_LEADERS':'["boss"]','SAMBA_POLICY_LEADERSHIP_GROUP':'company_leadership','SAMBA_POLICY_MODE':'invalid'},clear=False):
+                with self.assertRaisesRegex(RuntimeError,'SAMBA_POLICY_MODE'):company.run('policy')
+            with patch.object(company,'Pipeline',return_value=ci), \
+                    patch.object(company,'clean_source'), \
+                    patch.object(company.deployment,'target',return_value=('host','u','/data/assay')), \
+                    patch.dict('os.environ',{'SAMBA_POLICY_DEPARTMENTS':'["finance"]','SAMBA_POLICY_LEADERS':'["boss"]','SAMBA_POLICY_LEADERSHIP_GROUP':'company_leadership','SAMBA_POLICY_MODE':'write_no_delete'},clear=False):
+                with self.assertRaisesRegex(RuntimeError,'Acceptance scope'):company.run('verify')
+
 
 if __name__=='__main__':unittest.main()

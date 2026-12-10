@@ -455,11 +455,13 @@ class Company:
             snapshot=self.agent('/v1/snapshot');groups={g['name']:g for g in snapshot['groups']}
             registered={s['name']:s for s in snapshot['shares']}
             assert all(group_name in registered[name]['groups'] for name in names),'Leadership admission was not reflected in the Agent inventory'
+            policy_mode=self.p.get('policyMode','write_no_delete')
+            assert policy_mode in ('write_no_delete','owner_modify'),'Unsupported Samba ACL policy mode'
             previews={};arguments={}
             for name in names:
                 department=next(n for n in shares[name]['groups'] if n.startswith('dept_') and n in groups)
                 acl=self.agent('/v1/acl?'+urllib.parse.urlencode({'share':name,'path':''}))
-                args={'share':name,'path':'','principal_id':groups[department]['id'],'group':True,'mode':'write_no_delete','inherit':True,'normalize_delete_permissions':True,'revision':acl['revision']}
+                args={'share':name,'path':'','principal_id':groups[department]['id'],'group':True,'mode':policy_mode,'inherit':True,'normalize_delete_permissions':True,'revision':acl['revision']}
                 previews[name]=self.command('acl.preview',args);assert previews[name]['ready'] and previews[name]['writes'] is False
                 arguments[name]=args
             private(self.operation/'previews.json',previews)
@@ -472,7 +474,7 @@ class Company:
         finally:
             try:activate(candidate,overlay_full)
             finally:run(*self.compose,'start','web')
-        return {'departments':names,'leaders':leaders,'leadershipGroup':group_name,'aclBackups':{n:r['backupId'] for n,r in applied.items()},'allPreviewsPassed':True,'configurationValidated':True,'fileContentsAndOwnershipPreserved':True,'sambaRestarted':False,'excludedShares':['common','scan','test','sysvol','netlogon']}
+        return {'departments':names,'leaders':leaders,'leadershipGroup':group_name,'policyMode':policy_mode,'aclBackups':{n:r['backupId'] for n,r in applied.items()},'allPreviewsPassed':True,'configurationValidated':True,'fileContentsAndOwnershipPreserved':True,'sambaRestarted':False,'excludedShares':['common','scan','test','sysvol','netlogon']}
 
     def verify(self):
         assert self.image_ids()==self.p['deployedImageIds']
@@ -480,6 +482,7 @@ class Company:
         shares={s['name']:s for s in snapshot['shares']}
         groups={g['name']:g for g in snapshot['groups']}
         parameters={k:self.p[k] for k in ('departments','leaders','leadershipGroup')}
+        parameters['policyMode']=self.p.get('policyMode','write_no_delete')
         parameters['departmentGroups']=list(dict.fromkeys(next(n for n in shares[name]['groups'] if n.startswith('dept_') and n in groups) for name in parameters['departments']))
         script=(self.operation/'verify_acl.py').read_bytes()
         payload='import json\nparameters=json.loads('+repr(json.dumps(parameters))+')\n'+script.decode().replace("if __name__=='__main__':\n    print(json.dumps(main(json.load(sys.stdin))))",'print(json.dumps(main(parameters)))')

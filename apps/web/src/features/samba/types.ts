@@ -77,6 +77,9 @@ export type Acl = {
     mask?: number;
     inherited: boolean;
     inherit?: boolean;
+    objectInherit?: boolean;
+    containerInherit?: boolean;
+    inheritOnly?: boolean;
     details?: string;
   }[];
 };

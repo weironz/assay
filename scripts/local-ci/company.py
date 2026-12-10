@@ -139,13 +139,16 @@ def run(action):
                 raise RuntimeError('Explicit unique department, leader and group names are required')
         if any(v in ('common','scan','test','sysvol','netlogon') for v in names):
             raise RuntimeError('Protected/public/test shares are excluded from bulk department policy')
-        parameters.update(departments=names,leaders=leaders,leadershipGroup=group)
+        policy_mode = os.getenv('SAMBA_POLICY_MODE', 'write_no_delete')
+        if policy_mode not in ('write_no_delete', 'owner_modify'):
+            raise RuntimeError('SAMBA_POLICY_MODE must be write_no_delete or owner_modify')
+        parameters.update(departments=names,leaders=leaders,leadershipGroup=group,policyMode=policy_mode)
         limit=int(os.getenv('SAMBA_POLICY_MAX_ENTRIES','10000'))
         if not 1<=limit<=100000:raise RuntimeError('Reviewed ACL entry limit must be between 1 and 100000')
         parameters['maxEntries']=limit
         if action == 'verify':
             applied=ci.receipt('company-policy')['proof']
-            if any(applied[key]!=parameters[key] for key in ('departments','leaders','leadershipGroup')):
+            if any(applied[key]!=parameters[key] for key in ('departments','leaders','leadershipGroup')) or applied.get('policyMode','write_no_delete')!=parameters['policyMode']:
                 raise RuntimeError('Acceptance scope must match the applied company policy')
     proof = deployment.execute({'assay_operation': operation, 'assay_parameters': parameters, 'assay_bundle': bundle,'assay_rehearsal_directory':rehearsal},profile='samba')
     if proof.get('action') != action or proof.get('directory') != directory or proof.get('version') != ci.version or proof.get('completed') is not True:
