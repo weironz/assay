@@ -1,8 +1,9 @@
 version: '3'
 
 vars:
+  PYTHON: '{{if eq OS "windows"}}python{{else}}python3{{end}}'
   VERSION:
-    sh: python3 -c 'import json; print(json.load(open("package.json"))["version"])'
+    sh: '{{.PYTHON}} scripts/local-ci/run.py print-version'
   HUB_NAMESPACE: '{{.DOCKERHUB_NAMESPACE | default "willdockerhub"}}'
   RELEASE_REPO: '{{.GITHUB_REPOSITORY | default "weironz/assay"}}'
 
@@ -17,10 +18,10 @@ tasks:
     cmds: ['task --list']
   doctor:
     desc: Check local Docker, Rust, GitHub CLI and version prerequisites
-    cmds: ['python3 scripts/local-ci/run.py doctor']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py doctor']
   auth:check:
     desc: Check publication credentials without publishing or deploying
-    cmds: ['python3 scripts/local-ci/run.py auth-check']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py auth-check']
   test:
     desc: Run deployment, frontend, backend and Rust tests in sequence
     cmds:
@@ -33,22 +34,22 @@ tasks:
     desc: Validate deployment templates, backup boundaries and local CI safety
     cmds:
       - task: deploy:check
-      - python3 scripts/local-ci/run.py test-deployment
+      - '{{.PYTHON}} scripts/local-ci/run.py test-deployment'
   test:web:
     desc: Build the frontend test stage and run the locked Bun tests
-    cmds: ['python3 scripts/local-ci/run.py test-web']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py test-web']
   test:api:
     desc: Test the API with disposable PostgreSQL and Redis containers
-    cmds: ['python3 scripts/local-ci/run.py test-api']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py test-api']
   test:cli:
     desc: Run the Rust CLI tests
-    cmds: ['python3 scripts/local-ci/run.py test-cli']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py test-cli']
   test:agent:
     desc: Check Rust formatting, clippy and Samba Agent tests
-    cmds: ['python3 scripts/local-ci/run.py test-agent']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py test-agent']
   test:samba-acl:
     desc: Verify no-delete and administrator exceptions on an explicitly isolated Samba test domain
-    cmds: ['{{.SAMBA_TEST_PYTHON | default "python3"}} deploy/samba-test/tests/no-delete-e2e.py']
+    cmds: ['{{.SAMBA_TEST_PYTHON | default .PYTHON}} deploy/samba-test/tests/no-delete-e2e.py']
   build:
     desc: Build the three Docker images and Linux/Windows release binaries
     cmds:
@@ -56,16 +57,16 @@ tasks:
       - task: build:cli
   build:images:
     desc: Build API, Web and Samba Agent images locally, without pushing
-    cmds: ['python3 scripts/local-ci/run.py build-images']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py build-images']
   build:cli:
     desc: Cross-compile Linux musl and Windows MSVC CLI artifacts
-    cmds: ['python3 scripts/local-ci/run.py build-cli']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py build-cli']
   test:smoke:
     desc: Run login, ticket, branding, MFA and throttling checks on an isolated stack
-    cmds: ['python3 scripts/local-ci/run.py smoke']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py smoke']
   test:upgrade:
     desc: Restore a protected production backup into disposable services and verify the upgrade
-    cmds: ['python3 scripts/local-ci/run.py test-upgrade']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py test-upgrade']
   ci:
     desc: Run the complete local verification pipeline; does not publish or deploy
     cmds:
@@ -73,7 +74,7 @@ tasks:
       - task: test
       - task: build
       - task: test:smoke
-      - python3 scripts/local-ci/run.py verify
+      - '{{.PYTHON}} scripts/local-ci/run.py verify'
   check:
     desc: Test and smoke-check application images without publishing or cross-compiling CLI releases
     cmds:
@@ -82,10 +83,10 @@ tasks:
       - task: test:smoke
   push:images:
     desc: Push only verified version tags to Docker Hub (does not update latest)
-    cmds: ['python3 scripts/local-ci/run.py push-images']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py push-images']
   release:
     desc: Publish verified binaries, checksums and image digests to GitHub Release
-    cmds: ['python3 scripts/local-ci/run.py release']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py release']
   publish:
     desc: Push verified images and publish GitHub Release; NEVER deploys production
     cmds:
@@ -93,17 +94,15 @@ tasks:
       - task: release
   deploy:production:
     desc: Deploy a rehearsed, published release through Ansible (explicit production action)
-    cmds: ['python3 scripts/local-ci/run.py deploy']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py deploy']
   tools:ansible:
     desc: Install the pinned Ansible control environment locally
-    cmds:
-      - python3 -m venv .local-ci/tools/ansible
-      - .local-ci/tools/ansible/bin/python -m pip install -r deploy/ansible/requirements.txt
+    cmds: ['{{.PYTHON}} scripts/local-ci/deployment.py --install-tools']
   deploy:check:
     desc: Check Ansible syntax without connecting to production
     cmds:
-      - python3 scripts/local-ci/deployment.py --syntax-check
-      - python3 scripts/local-ci/deployment.py --syntax-check --profile samba
+      - '{{.PYTHON}} scripts/local-ci/deployment.py --syntax-check'
+      - '{{.PYTHON}} scripts/local-ci/deployment.py --syntax-check --profile samba'
   local:ci:
     desc: Run tests and builds on this machine
     cmds: [{task: ci}]
@@ -115,40 +114,40 @@ tasks:
     cmds: [{task: deploy:production}]
   samba:backup:
     desc: Back up and verify the explicitly selected existing company file-server deployment through Ansible
-    cmds: ['python3 scripts/local-ci/company.py backup']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py backup']
   samba:backup:verify:
     desc: Revalidate an existing full company backup after tooling changes, without downloading images again
-    cmds: ['python3 scripts/local-ci/company.py recheck']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py recheck']
   local:deploy:samba:
     desc: Deploy verified API/Web/Agent images to an existing company stack through Ansible
-    cmds: ['python3 scripts/local-ci/company.py deploy']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py deploy']
   samba:policy:
     desc: Apply an explicit department no-delete policy and leadership access after backup and deployment
-    cmds: ['python3 scripts/local-ci/company.py policy']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py policy']
   samba:runtime:
     desc: Revalidate installed published images and backup before post-release permissions maintenance
-    cmds: ['python3 scripts/local-ci/company.py runtime']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py runtime']
   samba:resume:
     desc: Recover a completed remote deployment after controller disconnect and revalidate its runtime without redeploying
-    cmds: ['python3 scripts/local-ci/company.py resume']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py resume']
   samba:reconcile:
     desc: Migrate a verified legacy generated share template and validate it with the installed Agent without file ACL or AD writes
-    cmds: ['python3 scripts/local-ci/company.py reconcile']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py reconcile']
   samba:verify:
     desc: Verify department and leadership rights with a temporary SMB identity, without employee passwords
-    cmds: ['python3 scripts/local-ci/company.py verify']
+    cmds: ['{{.PYTHON}} scripts/local-ci/company.py verify']
   github:ci:
     desc: Dispatch the GitHub CI route on the dedicated self-hosted runner
     env: {ASSAY_ACTION: ci}
-    cmds: ['python3 scripts/local-ci/actions.py']
+    cmds: ['{{.PYTHON}} scripts/local-ci/actions.py']
   github:publish:
     desc: Dispatch GitHub test, build and publication; never deploy
     env: {ASSAY_ACTION: publish}
-    cmds: ['python3 scripts/local-ci/actions.py']
+    cmds: ['{{.PYTHON}} scripts/local-ci/actions.py']
   github:deploy:
     desc: Dispatch Ansible production deployment of an already rehearsed release
     env: {ASSAY_ACTION: deploy}
-    cmds: ['python3 scripts/local-ci/actions.py']
+    cmds: ['{{.PYTHON}} scripts/local-ci/actions.py']
   status:
     desc: Show local verification and publishing receipts for this version
-    cmds: ['python3 scripts/local-ci/run.py status']
+    cmds: ['{{.PYTHON}} scripts/local-ci/run.py status']

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from platform_compat import is_filesystem_root
 from run import ROOT
 
 
@@ -20,7 +21,7 @@ def check():
     os.environ['LOCAL_CI_VERSION'] = version
     location = os.getenv('LOCAL_CI_STATE_DIR', '')
     state = Path(location).expanduser().resolve()
-    if not location or not Path(location).is_absolute() or state == ROOT or ROOT in state.parents or state == Path('/'):
+    if not location or not Path(location).is_absolute() or state == ROOT or ROOT in state.parents or is_filesystem_root(state):
         raise RuntimeError('Set ASSAY_CI_STATE_DIR to a private persistent absolute directory outside checkout')
     ref = os.getenv('GITHUB_REF', '')
     if ref not in ('refs/heads/main', 'refs/tags/v' + version):

@@ -99,13 +99,14 @@ class LocalCiSafety(unittest.TestCase):
             commands.assert_not_called()
 
     def test_deployment_file_survives_a_child_consuming_standard_input(self):
+        bash = ci.find_bash()
         script = Path(self.directory.name) / 'deploy.sh'
         marker = Path(self.directory.name) / 'completed'
-        script.write_text('cat >/dev/null\nprintf complete > "$1"\n')
-        subprocess.run(['bash', str(script), str(marker)], input='child input', text=True, check=True)
-        self.assertEqual(marker.read_text(), 'complete')
+        script.write_text('cat >/dev/null\nprintf complete > "$1"\n', encoding='utf-8')
+        subprocess.run([bash, str(script), str(marker)], input='child input', text=True, check=True)
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'complete')
         marker.unlink()
-        subprocess.run(['bash', '-s', '--', str(marker)], input=script.read_text(), text=True, check=True)
+        subprocess.run([bash, '-s', '--', str(marker)], input=script.read_text(encoding='utf-8'), text=True, check=True)
         self.assertFalse(marker.exists(), 'streamed scripts must not be used for deployment')
 
     def test_ssh_success_without_remote_completion_proof_cannot_record_deployment(self):
@@ -163,7 +164,7 @@ class LocalCiSafety(unittest.TestCase):
             self.assertEqual(ci.Pipeline().github_env()['GH_TOKEN'], 'inherited-auth')
 
     def test_github_credentials_must_come_from_environment(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {'LOCAL_CI_STATE_DIR': self.directory.name}, clear=True):
             with self.assertRaisesRegex(RuntimeError, 'Export ASSAY_RELEASE_GITHUB_TOKEN'):
                 ci.Pipeline().github_env()
 

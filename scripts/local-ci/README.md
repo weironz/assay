@@ -98,9 +98,9 @@ Ansible 每次生产部署从控制机源码上传备份脚本，在停写窗口
 
 ## 控制机安装
 
-控制机使用 Linux x86_64 或 Linux WSL。要求 Python **3.12+**、Docker（Compose v2、Buildx）、
-Git、GitHub CLI、Node.js、Rust stable（rustfmt、clippy）。API/Web 在 Docker 内安装依赖并测试。
-Windows 原生不是 Ansible 控制机，请在 WSL 内执行以下流程。
+`Taskfile.yml` 与 `scripts/local-ci/`（`doctor`、`test:*`、`build:*`、`local:ci`、`local:publish`、`test:upgrade`、`github:*`）支持在 **Linux x86_64、macOS 与 Windows（配 Docker Desktop + Git Bash）** 原生运行，要求 Python **3.12+**、Docker（Compose v2、Buildx）、Git、GitHub CLI、Node.js、Rust stable（rustfmt、clippy）。API/Web 在 Docker 内安装依赖并测试；Windows 上自动使用原生 `x86_64-pc-windows-msvc` 编译 Windows CLI，无需安装 `cargo-xwin` / LLVM，Samba Agent 测试自动在 Linux 容器内执行。
+
+**当前仅 Ansible 生产部署入口**（`tools:ansible`、`deploy:check`、`local:deploy`、`samba:*`、`local:deploy:samba`）仍依赖 Linux / macOS / WSL 控制机（Ansible 官方不支持原生 Windows 控制机）；Windows 上调用这些入口会明确拒绝并提示，不会静默跳过校验。
 
 Task 固定使用 v3.54.0。从 [官方 Release](https://github.com/go-task/task/releases/tag/v3.54.0)
 下载对应平台压缩包及 `task_checksums.txt`，校验 SHA256 后把 `task` 放到 PATH。

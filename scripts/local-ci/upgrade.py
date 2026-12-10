@@ -24,7 +24,7 @@ def rehearse(ci):
     backup = Path(location).resolve()
     if backup == ROOT or ROOT in backup.parents:
         raise RuntimeError('Keep production backup data outside the repository')
-    source = json.loads((backup / 'source.json').read_text())
+    source = json.loads((backup / 'source.json').read_text(encoding='utf-8'))
     for name, digest in source['fileSha256'].items():
         if name not in ('db.sql.gz', 'objects.tar.gz', 'objects-manifest.json'):
             raise RuntimeError('Unexpected backup checksum entry')
@@ -36,7 +36,7 @@ def rehearse(ci):
     proxy_names = source.get('trustedProxyContainers', [])
     if any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) for name in proxy_names):
         raise RuntimeError('Invalid source trusted proxy declaration')
-    info = dict(line.split('=', 1) for line in (backup / 'backup-info.txt').read_text().splitlines() if '=' in line)
+    info = dict(line.split('=', 1) for line in (backup / 'backup-info.txt').read_text(encoding='utf-8').splitlines() if '=' in line)
     image_info = ci.receipt('build-images')
     ci.local_docker()
     rollback = dict(source.get('rollbackImages', {}))
@@ -131,7 +131,7 @@ const r=await p.role.findUniqueOrThrow({where:{name:'admin'}});await p.userRole.
             with client.open(urllib.request.Request(base + path, data=data, headers=headers), timeout=10) as response:
                 content = response.read()
                 return content if raw else json.loads(content)
-        manifest = {item['key']: item for item in json.loads((backup / 'objects-manifest.json').read_text())}
+        manifest = {item['key']: item for item in json.loads((backup / 'objects-manifest.json').read_text(encoding='utf-8'))}
         attachments = query("SELECT COALESCE(json_agg(json_build_object('id',id,'key',object_key)),'[]'::json) FROM ticket_attachments WHERE ticket_id IS NOT NULL")
         def exercise_runtime():
             request('/api/auth/sign-in/email', {'email': email, 'password': 'UpgradeProbe9!localOnly'})

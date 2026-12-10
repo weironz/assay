@@ -38,7 +38,8 @@ class DeploymentSafety(unittest.TestCase):
                 run.assert_not_called()
 
     def test_only_ansible_receives_deploy_passwords_and_cannot_disable_host_verification(self):
-        with patch.dict(os.environ, {**self.env, 'DEPLOY_PASSWORD': 'ssh-test-secret',
+        with patch.dict(os.environ, {**self.env, 'LOCAL_CI_STATE_DIR': str(self.root / 'state'),
+                'DEPLOY_PASSWORD': 'ssh-test-secret',
                 'DEPLOY_BECOME_PASSWORD': 'sudo-test-secret', 'GH_TOKEN': 'github-test-secret',
                 'DOCKERHUB_TOKEN': 'docker-test-secret', 'ANSIBLE_HOST_KEY_CHECKING': 'False',
                 'ANSIBLE_SSH_COMMON_ARGS': '-o StrictHostKeyChecking=no'}):
@@ -132,7 +133,9 @@ class ActionsSafety(unittest.TestCase):
         def fail(args, *, env, check):
             for name in ('DEPLOY_SSH_KEY', 'DEPLOY_KNOWN_HOSTS'):
                 path = Path(env[name])
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(path.is_file())
+                if os.name != 'nt':
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 seen.append(path)
             self.assertNotIn('ASSAY_DEPLOY_PRIVATE_KEY', env)
             self.assertNotIn('test-private-key', args)
@@ -147,19 +150,20 @@ class ActionsSafety(unittest.TestCase):
 
     def test_dispatch_requires_the_pushed_exact_commit_and_never_runs_local_deploy(self):
         actions = importlib.import_module('actions')
-        for remote in ('b' * 40, 'a' * 40):
-            with self.subTest(remote=remote), patch.dict(os.environ, {'ASSAY_ACTION': 'deploy'}), \
-                    patch.object(actions, 'clean_source', return_value={'commit': 'a' * 40}), \
-                    patch.object(actions.Pipeline, 'version_check'), \
-                    patch.object(actions.Pipeline, 'gh', side_effect=[remote, '']) as gh:
-                if remote == 'b' * 40:
-                    with self.assertRaisesRegex(RuntimeError, 'Push this commit'):
+        with tempfile.TemporaryDirectory() as state:
+            for remote in ('b' * 40, 'a' * 40):
+                with self.subTest(remote=remote), patch.dict(os.environ, {'ASSAY_ACTION': 'deploy', 'LOCAL_CI_STATE_DIR': state}), \
+                        patch.object(actions, 'clean_source', return_value={'commit': 'a' * 40}), \
+                        patch.object(actions.Pipeline, 'version_check'), \
+                        patch.object(actions.Pipeline, 'gh', side_effect=[remote, '']) as gh:
+                    if remote == 'b' * 40:
+                        with self.assertRaisesRegex(RuntimeError, 'Push this commit'):
+                            actions.dispatch()
+                        self.assertEqual(gh.call_count, 1)
+                    else:
                         actions.dispatch()
-                    self.assertEqual(gh.call_count, 1)
-                else:
-                    actions.dispatch()
-                    self.assertEqual(gh.call_args.args[:3], ('workflow', 'run', 'ci-cd.yml'))
-                    self.assertIn('expected_sha=' + 'a' * 40, gh.call_args.args)
+                        self.assertEqual(gh.call_args.args[:3], ('workflow', 'run', 'ci-cd.yml'))
+                        self.assertIn('expected_sha=' + 'a' * 40, gh.call_args.args)
 
 
 if __name__ == '__main__':

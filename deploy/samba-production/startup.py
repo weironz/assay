@@ -68,17 +68,19 @@ def start(project, timeout):
 
 
 def unit_text(project, script, timeout):
+    project_path = project.as_posix() if hasattr(project, 'as_posix') else str(project)
+    script_path = script.as_posix() if hasattr(script, 'as_posix') else str(script)
     def quote(value):
         # systemd specifier/environment expansion is independent of shell quoting.
         return json.dumps(str(value).replace('%', '%%').replace('$', '$$'))
-    command = ' '.join(quote(x) for x in [sys.executable, script, '--project-directory', project,
+    command = ' '.join(quote(x) for x in [sys.executable, script_path, '--project-directory', project_path,
                                          '--timeout', timeout])
     return f'''[Unit]
 Description=Assay startup after host addresses and Samba are ready
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
-RequiresMountsFor={quote(project)} {quote(script)}
+RequiresMountsFor={quote(project_path)} {quote(script_path)}
 StartLimitIntervalSec=0
 
 [Service]

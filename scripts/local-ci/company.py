@@ -2,7 +2,6 @@
 """Task/Ansible controller for the existing company file-server deployment."""
 import argparse
 import datetime
-import fcntl
 import gzip
 import json
 import os
@@ -13,6 +12,7 @@ import shutil
 import subprocess
 
 import deployment
+from platform_compat import acquire_lock, is_filesystem_root
 from run import Pipeline, clean_source, sha256
 
 
@@ -25,7 +25,7 @@ def published_runtime(ci, host, directory, recovering=False):
     identity={k:manifest[k] for k in ('commit','sourceSha256','version')}
     if identity['version']!=ci.version or any(any(v.get(k)!=value for k,value in identity.items()) for v in values.values()):
         raise RuntimeError('Installed release provenance does not match')
-    changed=[n for n in subprocess.check_output(['git','diff','--name-only','-z','--no-renames',manifest['commit'],'HEAD'],text=True).split('\0') if n]
+    changed=[n for n in subprocess.check_output(['git','diff','--name-only','-z','--no-renames',manifest['commit'],'HEAD'],text=True,encoding='utf-8',errors='replace').split('\0') if n]
     if any(not (n in ('Taskfile.yml','README.md') or n.startswith(('scripts/local-ci/','deploy/ansible/','deploy/samba-production/','docs/'))) for n in changed):
         raise RuntimeError('Application source changed; use the full release/deployment pipeline')
     release=values['release'];verified=values['verified'];upgrade=values['upgrade']
@@ -62,8 +62,11 @@ def check_rehearsal(folder, checks):
 
 def run(action):
     ci = Pipeline()
-    lock = (ci.state.parent / 'pipeline.lock').open('a')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with acquire_lock(ci.state.parent / 'pipeline.lock'):
+        return _run_locked(ci, action)
+
+
+def _run_locked(ci, action):
     host, _, directory = deployment.target()
     clean_source()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -75,7 +78,7 @@ def run(action):
         rehearsal = os.environ['LOCAL_CI_UPGRADE_BACKUP_DIR']
         folder = Path(rehearsal).expanduser().resolve()
         from run import ROOT
-        if not Path(rehearsal).is_absolute() or folder == ROOT or ROOT in folder.parents or folder == Path('/'):
+        if not Path(rehearsal).is_absolute() or folder == ROOT or ROOT in folder.parents or is_filesystem_root(folder):
             raise RuntimeError('Keep private company rehearsal data outside the repository')
         folder.mkdir(parents=True,mode=0o700,exist_ok=True);folder.chmod(0o700)
         if any(folder.iterdir()):raise RuntimeError('Use an empty private company rehearsal directory')

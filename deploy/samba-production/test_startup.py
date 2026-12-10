@@ -1,7 +1,7 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tempfile
@@ -65,6 +65,10 @@ class StartupTests(unittest.TestCase):
                    'MANAGED_CONFIG_DIR': '/tmp/managed', 'AGENT_BIND_IP': '172.29.224.1',
                    'API_DIRECTORY_IP': '192.0.2.10', 'API_DIRECTORY_SOURCE_IP': '172.29.225.10',
                    'MANAGEMENT_SUBNET': '172.29.224.0/24', 'APPLICATION_SUBNET': '172.29.225.0/24'}
+            if os.name == 'nt':
+                for key in ('SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'ProgramFiles', 'ProgramFiles(x86)', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'PROGRAMDATA', 'DOCKER_CONFIG'):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
             result = subprocess.run([*startup.compose(project), 'config', '--format', 'json'],
                                     env=env, capture_output=True, text=True, check=True)
             config = json.loads(result.stdout)
@@ -92,7 +96,7 @@ class StartupTests(unittest.TestCase):
         self.assertFalse(any('restart' in c or 'down' in c for c in commands))
 
     def test_systemd_retries_and_escapes_configurable_paths(self):
-        unit = startup.unit_text(Path('/data/Assay space%$'), '/ops/startup.py', 180)
+        unit = startup.unit_text(PurePosixPath('/data/Assay space%$'), '/ops/startup.py', 180)
         self.assertIn('"/data/Assay space%%$$"', unit)
         self.assertIn('Restart=on-failure', unit)
         self.assertIn('RequiresMountsFor=', unit)

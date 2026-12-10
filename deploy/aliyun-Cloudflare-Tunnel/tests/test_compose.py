@@ -80,7 +80,7 @@ class TunnelDeployment(unittest.TestCase):
         self.assertEqual(connector['command'][-2:], ['--token-file', '/run/secrets/tunnel_token'])
         self.assertNotIn('--token', connector['command'])
         self.assertEqual(config['networks']['origin']['name'], 'existing-production-network')
-        self.assertTrue(config['secrets']['tunnel_token']['file'].endswith('/secrets/custom-token'))
+        self.assertTrue(Path(config['secrets']['tunnel_token']['file']).as_posix().endswith('/secrets/custom-token'))
 
     def test_fresh_app_and_connector_share_the_default_network(self):
         app = render()

@@ -3,7 +3,6 @@
 import argparse
 import contextlib
 import datetime
-import fcntl
 import gzip
 import hashlib
 import http.cookiejar
@@ -21,6 +20,18 @@ import time
 import urllib.error
 import urllib.request
 
+from platform_compat import (
+    IS_LINUX,
+    IS_WINDOWS,
+    acquire_lock,
+    docker_ca_mount_args,
+    docker_user_args,
+    find_bash,
+    has_path_separator,
+    is_filesystem_root,
+    link_or_copy_dir,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 STEPS = ('test-deployment', 'test-web', 'test-api', 'test-cli', 'test-agent', 'build-images', 'build-cli', 'smoke')
 SERVICES = {'api': 'apps/api', 'web': 'apps/web', 'samba-agent': 'agents/samba'}
@@ -29,7 +40,7 @@ ASSETS = ('assay-x86_64-unknown-linux-musl', 'assay-x86_64-pc-windows-msvc.exe',
 
 def call(args, *, cwd=ROOT, env=None, capture=False, data=None, check=True):
     result = subprocess.run([str(a) for a in args], cwd=cwd, env=env,
-                            input=data, text=True, check=check,
+                            input=data, text=True, encoding='utf-8', errors='replace', check=check,
                             stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.PIPE if capture else None)
     return result.stdout.strip() if capture else result
@@ -69,13 +80,13 @@ def clean_source():
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, indent=2) + '\n')
+    temporary.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
     temporary.replace(path)
 
 
 class Pipeline:
     def __init__(self):
-        self.version = os.getenv('LOCAL_CI_VERSION') or json.loads((ROOT / 'package.json').read_text())['version']
+        self.version = os.getenv('LOCAL_CI_VERSION') or json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
         if not re.fullmatch(r'\d+\.\d+\.\d+', self.version):
             raise ValueError('VERSION must be an explicit X.Y.Z, never latest')
         self.namespace = os.getenv('LOCAL_CI_DOCKERHUB_NAMESPACE', 'willdockerhub')
@@ -86,7 +97,7 @@ class Pipeline:
             raise ValueError('Invalid GitHub repository')
         state = Path(os.getenv('LOCAL_CI_STATE_DIR', ROOT / '.local-ci')).resolve()
         # This is an output/cache directory, never a deployment directory.
-        if state in (ROOT, Path('/'), Path('/data/assay')):
+        if state in (ROOT, Path('/data/assay').resolve()) or is_filesystem_root(state):
             raise ValueError('Use a dedicated local CI output directory')
         self.state = state / self.version
         self.dist = self.state / 'dist'
@@ -102,7 +113,7 @@ class Pipeline:
             if key.startswith('COMPOSE_'):
                 self.env.pop(key)
         cargo = os.getenv('CARGO', 'cargo')
-        if '/' in cargo:
+        if has_path_separator(cargo):
             self.env['PATH'] = str(Path(cargo).parent) + os.pathsep + self.env.get('PATH', '')
         self.cargo = cargo
 
@@ -136,12 +147,12 @@ class Pipeline:
             if not endpoint.startswith(('unix://', 'npipe://')):
                 raise RuntimeError('Publication refuses remote Docker daemons')
             original = Path(env.get('DOCKER_CONFIG', Path.home() / '.docker'))
-            config = json.loads((original / 'config.json').read_text()) if (original / 'config.json').is_file() else {}
+            config = json.loads((original / 'config.json').read_text(encoding='utf-8')) if (original / 'config.json').is_file() else {}
             private = Path(directory) / 'config.json'
-            private.write_text(json.dumps({'proxies': config.get('proxies', {})}))
+            private.write_text(json.dumps({'proxies': config.get('proxies', {})}), encoding='utf-8')
             private.chmod(0o600)
             if (original / 'cli-plugins').is_dir():
-                (Path(directory) / 'cli-plugins').symlink_to((original / 'cli-plugins').resolve(), target_is_directory=True)
+                link_or_copy_dir(original / 'cli-plugins', Path(directory) / 'cli-plugins')
             env.update(DOCKER_CONFIG=directory, DOCKER_HOST=endpoint)
             env.pop('DOCKER_CONTEXT', None)
             result = subprocess.run(['docker', 'login', '--username', username, '--password-stdin'],
@@ -160,9 +171,9 @@ class Pipeline:
         print('Authentication and repository access checked; image pushes and Release uploads are checked during publication', flush=True)
 
     def version_check(self):
-        values = [json.loads((ROOT / f).read_text())['version'] for f in ['package.json', 'apps/api/package.json', 'apps/web/package.json']]
+        values = [json.loads((ROOT / f).read_text(encoding='utf-8'))['version'] for f in ['package.json', 'apps/api/package.json', 'apps/web/package.json']]
         for directory in ['cli', 'agents/samba']:
-            values.append(re.search(r'^version = "([^"]+)"', (ROOT / directory / 'Cargo.toml').read_text(), re.M)[1])
+            values.append(re.search(r'^version = "([^"]+)"', (ROOT / directory / 'Cargo.toml').read_text(encoding='utf-8'), re.M)[1])
         if any(value != self.version for value in values):
             raise RuntimeError('VERSION must match root/API/Web/CLI/Agent package versions')
 
@@ -178,7 +189,10 @@ class Pipeline:
 
     def doctor(self):
         self.version_check()
-        for tool in ['docker', 'gh', 'git', 'python3', self.cargo, 'cargo-xwin', 'clang-cl', 'lld-link', 'llvm-lib', 'llvm-dlltool']:
+        required = ['docker', 'gh', 'git', self.cargo]
+        if not IS_WINDOWS:
+            required += ['cargo-xwin', 'clang-cl', 'lld-link', 'llvm-lib', 'llvm-dlltool']
+        for tool in required:
             if not shutil.which(tool, path=self.env.get('PATH')):
                 raise RuntimeError('Missing prerequisite: ' + tool)
         self.local_docker()
@@ -186,9 +200,10 @@ class Pipeline:
         call([self.cargo, '--version'], env=self.env)
         call([self.cargo, 'fmt', '--version'], env=self.env)
         call([self.cargo, 'clippy', '--version'], env=self.env)
-        call([self.cargo, 'xwin', '--version'], env=self.env)
-        call(['clang-cl', '--version'], env=self.env)
-        call(['lld-link', '--version'], env=self.env)
+        if not IS_WINDOWS:
+            call([self.cargo, 'xwin', '--version'], env=self.env)
+            call(['clang-cl', '--version'], env=self.env)
+            call(['lld-link', '--version'], env=self.env)
         print('Version and local prerequisites checked; Docker Hub write access is checked on push', flush=True)
 
     def mark(self, step, **outputs):
@@ -247,16 +262,14 @@ class Pipeline:
         registry = Path(self.env.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry'
         for path in [target, cargo_home, registry]:
             path.mkdir(parents=True, exist_ok=True)
-        ca = Path(self.env.get('SSL_CERT_FILE', '/etc/ssl/certs/ca-certificates.crt'))
-        if not ca.is_file():
-            raise RuntimeError('A valid CA bundle is required by the Rust release container')
-        call(['docker', 'run', '--rm', '--platform', 'linux/amd64', '--user', f'{os.getuid()}:{os.getgid()}',
+        ca_args = docker_ca_mount_args(self.env)
+        call(['docker', 'run', '--rm', '--platform', 'linux/amd64', *docker_user_args(),
               '--mount', f'type=bind,src={ROOT / directory},dst=/source,readonly',
               '--mount', f'type=bind,src={target},dst=/target',
               '--mount', f'type=bind,src={cargo_home},dst=/cargo',
               '--mount', f'type=bind,src={registry},dst=/cargo/registry',
-              '--mount', f'type=bind,src={ca},dst=/run/ci-ca.pem,readonly',
-              '-e', 'CARGO_HOME=/cargo', '-e', 'CARGO_HTTP_CAINFO=/run/ci-ca.pem', '-e', 'SSL_CERT_FILE=/run/ci-ca.pem',
+              *ca_args,
+              '-e', 'CARGO_HOME=/cargo',
               '-w', '/source', self.env.get('LOCAL_CI_RUST_IMAGE', 'rust:1.99-alpine'),
               'cargo', 'build', '--locked', '--release', '--target-dir', '/target', '--bin', binary], env=self.env)
         return target / 'release' / binary
@@ -290,7 +303,7 @@ class Pipeline:
     def test_deployment(self):
         for directory in ['deploy/aliyun/tests', 'deploy/aliyun-Cloudflare-Tunnel/tests', 'deploy/samba-production', 'scripts/local-ci/tests']:
             call([sys.executable, '-m', 'unittest', 'discover', '-s', directory, '-p', 'test_*.py'], env=self.env)
-        call(['bash', 'scripts/test-backup.sh'], env=self.env)
+        call([find_bash(self.env), 'scripts/test-backup.sh'], env=self.env)
         call(['node', '--test', 'scripts/test-backup-s3.cjs'], env=self.env)
         call(['node', '--test', 'deploy/samba-test/tests/test-origin.test.cjs'], env=self.env)
         self.mark('test-deployment')
@@ -368,12 +381,34 @@ class Pipeline:
 
     def test_agent(self):
         self.rust('agents/samba', ['fmt', '--check'])
-        # cargo fmt's --check is a rustfmt option; clippy's warnings flag follows --.
-        env = self.env.copy()
-        env['CARGO_TARGET_DIR'] = str(self.state.parent / 'cache/target-agent')
-        call([self.cargo, 'clippy', '--locked', '--manifest-path', str(ROOT / 'agents/samba/Cargo.toml'), '--all-targets', '--', '-D', 'warnings'], env=env)
-        self.rust('agents/samba', ['test', '--locked'])
-        self.rust('agents/samba', ['test', '--locked', '-p', 'smb-transport', '--features', 'async'])
+        if IS_LINUX:
+            # cargo fmt's --check is a rustfmt option; clippy's warnings flag follows --.
+            env = self.env.copy()
+            env['CARGO_TARGET_DIR'] = str(self.state.parent / 'cache/target-agent')
+            call([self.cargo, 'clippy', '--locked', '--manifest-path', str(ROOT / 'agents/samba/Cargo.toml'), '--all-targets', '--', '-D', 'warnings'], env=env)
+            self.rust('agents/samba', ['test', '--locked'])
+            self.rust('agents/samba', ['test', '--locked', '-p', 'smb-transport', '--features', 'async'])
+        else:
+            # Samba Agent targets Linux Unix APIs; run clippy and tests in a Linux container on Windows/macOS.
+            self.local_docker()
+            target = self.state.parent / 'cache/target-agent-linux'
+            cargo_home = self.state.parent / 'cache/cargo-agent-linux'
+            registry = Path(self.env.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry'
+            for path in [target, cargo_home, registry]:
+                path.mkdir(parents=True, exist_ok=True)
+            ca_args = docker_ca_mount_args(self.env)
+            call(['docker', 'run', '--rm', '--platform', 'linux/amd64', *docker_user_args(),
+                  '--mount', f'type=bind,src={ROOT / "agents/samba"},dst=/source,readonly',
+                  '--mount', f'type=bind,src={target},dst=/target',
+                  '--mount', f'type=bind,src={cargo_home},dst=/cargo',
+                  '--mount', f'type=bind,src={registry},dst=/cargo/registry',
+                  *ca_args,
+                  '-e', 'CARGO_HOME=/cargo', '-e', 'CARGO_TARGET_DIR=/target',
+                  '-w', '/source', self.env.get('LOCAL_CI_RUST_TEST_IMAGE', 'rust:1.99'),
+                  'sh', '-ec',
+                  'cargo clippy --locked --all-targets -- -D warnings && '
+                  'cargo test --locked && '
+                  'cargo test --locked -p smb-transport --features async'], env=self.env)
         self.mark('test-agent')
 
     def build_images(self):
@@ -394,22 +429,42 @@ class Pipeline:
         self.local_docker()
         self.version_check()
         shutil.copy2(self.rust_release('cli', 'assay'), self.dist / ASSETS[0])
-        # Native cargo-xwin avoids expanding a multi-gigabyte compiler image on
-        # Docker's copy-based storage drivers. Its SDK/cache stays in CI output.
         env = self.env.copy()
         target = self.state.parent / 'cache/target-cli'
         env['CARGO_TARGET_DIR'] = str(target)
-        env['XWIN_CACHE_DIR'] = str(self.state.parent / 'cache/xwin')
-        call([self.cargo, 'xwin', 'build', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc',
-              '--manifest-path', str(ROOT / 'cli/Cargo.toml')], env=env)
+        if IS_WINDOWS:
+            call([self.cargo, 'build', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc',
+                  '--manifest-path', str(ROOT / 'cli/Cargo.toml')], env=env)
+        else:
+            # Native cargo-xwin avoids expanding a multi-gigabyte compiler image on
+            # Docker's copy-based storage drivers. Its SDK/cache stays in CI output.
+            env['XWIN_CACHE_DIR'] = str(self.state.parent / 'cache/xwin')
+            call([self.cargo, 'xwin', 'build', '--locked', '--release', '--target', 'x86_64-pc-windows-msvc',
+                  '--manifest-path', str(ROOT / 'cli/Cargo.toml')], env=env)
         shutil.copy2(target / 'x86_64-pc-windows-msvc/release/assay.exe', self.dist / ASSETS[1])
-        # Verify both file formats, and execute the statically linked Linux CLI.
+        # Verify both file formats and execute the platform-appropriate binary.
         if (self.dist / ASSETS[0]).read_bytes()[:4] != b'\x7fELF' or (self.dist / ASSETS[1]).read_bytes()[:2] != b'MZ':
             raise RuntimeError('Invalid Linux or Windows binary format')
         (self.dist / ASSETS[0]).chmod(0o755)
-        output = call([self.dist / ASSETS[0], '--version'], capture=True, env=self.env)
-        if self.version not in output:
-            raise RuntimeError('CLI version does not match the release')
+        if IS_WINDOWS:
+            win_out = call([self.dist / ASSETS[1], '--version'], capture=True, env=self.env)
+            linux_out = call(['docker', 'run', '--rm', '--platform', 'linux/amd64',
+                              '--mount', f'type=bind,src={self.dist / ASSETS[0]},dst=/usr/local/bin/assay,readonly',
+                              self.env.get('LOCAL_CI_RUST_IMAGE', 'rust:1.99-alpine'),
+                              '/usr/local/bin/assay', '--version'], capture=True, env=self.env)
+            if self.version not in win_out or self.version not in linux_out:
+                raise RuntimeError('CLI version does not match the release')
+        elif IS_LINUX:
+            output = call([self.dist / ASSETS[0], '--version'], capture=True, env=self.env)
+            if self.version not in output:
+                raise RuntimeError('CLI version does not match the release')
+        else:
+            linux_out = call(['docker', 'run', '--rm', '--platform', 'linux/amd64',
+                              '--mount', f'type=bind,src={self.dist / ASSETS[0]},dst=/usr/local/bin/assay,readonly',
+                              self.env.get('LOCAL_CI_RUST_IMAGE', 'rust:1.99-alpine'),
+                              '/usr/local/bin/assay', '--version'], capture=True, env=self.env)
+            if self.version not in linux_out:
+                raise RuntimeError('CLI version does not match the release')
         self.mark('build-cli', assets={name: sha256(self.dist / name) for name in ASSETS[:2]})
 
     def smoke(self):
@@ -656,15 +711,18 @@ def free_port():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['doctor', 'auth-check', 'test-upgrade', *STEPS, 'verify', 'push-images', 'release', 'deploy', 'status'])
+    parser.add_argument('action', choices=['print-version', 'doctor', 'auth-check', 'test-upgrade', *STEPS, 'verify', 'push-images', 'release', 'deploy', 'status'])
     args = parser.parse_args()
+    if args.action == 'print-version':
+        print(json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version'])
+        return
     pipeline = Pipeline()
-    lock = (pipeline.state.parent / 'pipeline.lock').open('a')
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock = acquire_lock(pipeline.state.parent / 'pipeline.lock')
     except BlockingIOError:
         raise RuntimeError('Another local CI task is using this output directory')
-    getattr(pipeline, args.action.replace('-', '_'))()
+    with lock:
+        getattr(pipeline, args.action.replace('-', '_'))()
 
 
 if __name__ == '__main__':

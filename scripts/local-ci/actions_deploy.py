@@ -16,7 +16,7 @@ def deploy():
             if not value:
                 raise RuntimeError('Configure GitHub production secret ' + variable)
             path = Path(location) / filename
-            path.write_text(value.rstrip() + '\n')
+            path.write_text(value.rstrip() + '\n', encoding='utf-8')
             path.chmod(0o600)
             env[variable] = str(path)
         subprocess.run(['task', 'local:deploy', 'VERSION=' + env['RELEASE_VERSION']], env=env, check=True)

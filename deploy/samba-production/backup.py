@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Host-side backup and isolated recovery verification; no AD provisioning or volume removal."""
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import hashlib
 import json
 import os

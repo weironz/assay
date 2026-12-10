@@ -206,7 +206,7 @@ if command -v age >/dev/null 2>&1 && [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   (cd "$DEST" && age -r "$BACKUP_AGE_RECIPIENT" -o "${SECRET_GROUP}.age" "$SECRET_GROUP")
   rm -- "$DEST/deployment.env" "$DEST/auth-secret.txt" "$DEST/$SECRET_GROUP"
   chmod 600 "$DEST/${SECRET_GROUP}.age"
-  sed -e '/  deployment\.env$/d' -e '/  auth-secret\.txt$/d' "$DEST/SHA256SUMS" > "$DEST/.checksums-next"
+  sed -E -e '/ [ *]deployment\.env$/d' -e '/ [ *]auth-secret\.txt$/d' "$DEST/SHA256SUMS" > "$DEST/.checksums-next"
   (cd "$DEST" && sha256sum "${SECRET_GROUP}.age") >> "$DEST/.checksums-next"
   mv -- "$DEST/.checksums-next" "$DEST/SHA256SUMS"
   printf '[加密] 敏感材料已用 age 加密为 %s（接收者：%s）\n' "${SECRET_GROUP}.age" "$BACKUP_AGE_RECIPIENT"

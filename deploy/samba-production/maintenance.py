@@ -2,7 +2,10 @@
 """Existing-company maintenance invoked only by Task/Ansible, never by Web inputs."""
 import configparser
 import datetime
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import gzip
 import hashlib
 import json
@@ -37,7 +40,8 @@ def replace(path, value):
     before=path.stat(); temporary=path.with_name(path.name+'.task-'+uuid.uuid4().hex)
     with temporary.open('xb') as stream:
         stream.write(value);stream.flush();os.fsync(stream.fileno())
-    os.chown(temporary,before.st_uid,before.st_gid);temporary.chmod(stat.S_IMODE(before.st_mode));temporary.replace(path)
+    if hasattr(os,'chown'):os.chown(temporary,before.st_uid,before.st_gid)
+    temporary.chmod(stat.S_IMODE(before.st_mode));temporary.replace(path)
 
 
 def policy_config(original, names, domain, group_name):
@@ -494,6 +498,7 @@ class Company:
 
 def main():
     parameters=json.loads(Path(sys.argv[1]).read_text())
+    assert fcntl is not None,'Host maintenance requires Linux fcntl locking'
     lock=Path('/run/lock/assay-company-maintenance.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     company=Company(parameters)
     action=parameters['action'];assert action in ('backup','recheck','deploy','runtime','resume','policy','verify','reconcile')
