@@ -1,0 +1,7 @@
+# Ensure POSIX shell scripts and container configs always check out with LF
+# line endings so Linux containers and remote targets execute them cleanly even
+# when built or deployed from Windows (core.autocrlf=true).
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+nginx.conf text eol=lf
