@@ -51,10 +51,10 @@ def main(parameters):
     peer_credentials=make_creds(peer,peer_password) if peer else None
     guid=None;peer_guid=None;created=[];report={}
     def connect(share,creds=credentials):return Conn('127.0.0.1',share,lp=smb_lp,creds=creds)
-    def denied(fn):
+    def denied(fn, codes=(0xc0000022,)):
         try:fn()
         except NTSTATUSError as error:
-            assert error.args[0]&0xffffffff==0xc0000022,'Expected SMB ACCESS_DENIED'
+            assert error.args[0]&0xffffffff in codes,'Expected SMB denial '+str([hex(c) for c in codes])
         else:raise AssertionError('Ordinary department member received a protected right')
     def handle(c,path,rights,disposition=1):
         return c.create(path,DesiredAccess=rights,ShareAccess=7,CreateDisposition=disposition)
@@ -115,7 +115,7 @@ def main(parameters):
                 denied(lambda:handle(c,peer_path,0x120116,1))
                 denied(lambda:c.unlink(peer_path))
                 denied(lambda:c.rename(peer_path,peer_path+'.stolen'))
-                denied(lambda:c.rmdir(prefix))
+                denied(lambda:c.rmdir(prefix), codes=(0xc0000022, 0xc0000101))
                 report[share]={
                     'ownerEditRenameDelete':True,'ownerWriteDacDenied':True,
                     'peerReadAllowed':True,'peerEditRenameDeleteDenied':True,

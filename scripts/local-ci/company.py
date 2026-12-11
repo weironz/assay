@@ -16,6 +16,24 @@ from platform_compat import acquire_lock, is_filesystem_root
 from run import Pipeline, clean_source, inspect_image_id, sha256
 
 
+def _require_ops_only_changes(base_commit):
+    changed=[n for n in subprocess.check_output(['git','diff','--name-only','-z','--no-renames',base_commit,'HEAD'],text=True,encoding='utf-8',errors='replace').split('\0') if n]
+    if any(not (n in ('Taskfile.yml','README.md') or n.startswith(('scripts/local-ci/','deploy/crater/','deploy/samba-production/','docs/'))) for n in changed):
+        raise RuntimeError('Application source changed; use the full release/deployment pipeline')
+
+
+def _applied_policy(ci, host, directory):
+    path = ci.state / 'company-policy.json'
+    if not path.is_file():
+        return ci.receipt('company-policy')['proof']
+    row = json.loads(path.read_text(encoding='utf-8'))
+    if (row.get('version') != ci.version or row.get('host') != host or
+            row.get('directory') != directory or not row.get('proof', {}).get('completed')):
+        raise RuntimeError('Applied company policy receipt belongs to another release or target')
+    _require_ops_only_changes(row['commit'])
+    return row['proof']
+
+
 def published_runtime(ci, host, directory, recovering=False):
     """Qualify the immutable installed release separately from current ops code."""
     ci.receipt('test-deployment')
@@ -25,9 +43,7 @@ def published_runtime(ci, host, directory, recovering=False):
     identity={k:manifest[k] for k in ('commit','sourceSha256','version')}
     if identity['version']!=ci.version or any(any(v.get(k)!=value for k,value in identity.items()) for v in values.values()):
         raise RuntimeError('Installed release provenance does not match')
-    changed=[n for n in subprocess.check_output(['git','diff','--name-only','-z','--no-renames',manifest['commit'],'HEAD'],text=True,encoding='utf-8',errors='replace').split('\0') if n]
-    if any(not (n in ('Taskfile.yml','README.md') or n.startswith(('scripts/local-ci/','deploy/crater/','deploy/samba-production/','docs/'))) for n in changed):
-        raise RuntimeError('Application source changed; use the full release/deployment pipeline')
+    _require_ops_only_changes(manifest['commit'])
     release=values['release'];verified=values['verified'];upgrade=values['upgrade']
     if manifest['images']!=release['images'] or manifest['verification']!=verified:
         raise RuntimeError('Published manifest verification differs')
@@ -150,7 +166,7 @@ def _run_locked(ci, action):
         if not 1<=limit<=100000:raise RuntimeError('Reviewed ACL entry limit must be between 1 and 100000')
         parameters['maxEntries']=limit
         if action == 'verify':
-            applied=ci.receipt('company-policy')['proof']
+            applied=_applied_policy(ci, host, directory)
             if any(applied[key]!=parameters[key] for key in ('departments','leaders','leadershipGroup')) or applied.get('policyMode','write_no_delete')!=parameters['policyMode']:
                 raise RuntimeError('Acceptance scope must match the applied company policy')
     proof = deployment.execute({'assay_operation': operation, 'assay_parameters': parameters, 'assay_bundle': bundle,'assay_rehearsal_directory':rehearsal},profile='samba')
