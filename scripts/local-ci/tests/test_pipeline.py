@@ -227,6 +227,16 @@ class LocalCiSafety(unittest.TestCase):
         self.assertFalse(any('push' in item.args[0] for item in call.call_args_list))
         mark.assert_called_once_with('release', url='https://example.test/release', images=images)
 
+    def test_inspect_image_id_prefers_containerd_config_digest_and_falls_back_to_classic_id(self):
+        config = 'sha256:' + 'a' * 64
+        manifest = 'sha256:' + 'b' * 64
+        containerd = json.dumps([{'Id': manifest, 'Descriptor': {'digest': manifest, 'annotations': {'config.digest': config}}}])
+        classic = json.dumps([{'Id': config}])
+        with patch.object(ci, 'call', return_value=containerd):
+            self.assertEqual(ci.inspect_image_id('assay-local/api:1.3.19', {}), config)
+        with patch.object(ci, 'call', return_value=classic):
+            self.assertEqual(ci.inspect_image_id('assay-local/api:1.3.19', {}), config)
+
     def test_auth_check_does_not_push_publish_or_deploy(self):
         with patch.object(self.pipeline, 'local_docker'), patch.object(self.pipeline, 'dockerhub_login', return_value=contextlib.nullcontext()), patch.object(self.pipeline, 'gh') as commands:
             self.pipeline.auth_check()

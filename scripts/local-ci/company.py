@@ -13,7 +13,7 @@ import subprocess
 
 import deployment
 from platform_compat import acquire_lock, is_filesystem_root
-from run import Pipeline, clean_source, sha256
+from run import Pipeline, clean_source, inspect_image_id, sha256
 
 
 def published_runtime(ci, host, directory, recovering=False):
@@ -123,7 +123,7 @@ def _run_locked(ci, action):
             ci.local_docker()
             references = [images[k]['reference'] for k in ('api','web','samba-agent')]
             for key in ('api','web','samba-agent'):
-                actual = subprocess.check_output(['docker','image','inspect',images[key]['reference'],'--format','{{.Id}}'],env=ci.env,text=True).strip()
+                actual = inspect_image_id(images[key]['reference'], ci.env)
                 if actual != images[key]['imageId']:
                     raise RuntimeError('Offline image differs from the verified release')
             bundle = str(ci.state / 'company-images.tar.gz')

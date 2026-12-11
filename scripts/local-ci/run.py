@@ -84,6 +84,20 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def inspect_image_id(reference, env):
+    """Return the canonical OCI config digest on both classic Docker and containerd stores."""
+    inspected = json.loads(call(['docker', 'image', 'inspect', reference], capture=True, env=env))
+    if not inspected or not isinstance(inspected[0], dict):
+        raise RuntimeError('Could not inspect local image: ' + reference)
+    entry = inspected[0]
+    descriptor = entry.get('Descriptor') or {}
+    annotations = descriptor.get('annotations') or {}
+    config = annotations.get('config.digest')
+    if isinstance(config, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', config):
+        return config
+    return entry['Id']
+
+
 class Pipeline:
     def __init__(self):
         self.version = os.getenv('LOCAL_CI_VERSION') or json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
@@ -406,6 +420,7 @@ class Pipeline:
                   '-e', 'CARGO_HOME=/cargo', '-e', 'CARGO_TARGET_DIR=/target',
                   '-w', '/source', self.env.get('LOCAL_CI_RUST_TEST_IMAGE', 'rust:1.99'),
                   'sh', '-ec',
+                  '(cargo clippy --version >/dev/null 2>&1 || rustup component add clippy) && '
                   'cargo clippy --locked --all-targets -- -D warnings && '
                   'cargo test --locked && '
                   'cargo test --locked -p smb-transport --features async'], env=self.env)
@@ -415,7 +430,7 @@ class Pipeline:
         images, ids = {}, {}
         for service in SERVICES:
             images[service] = self.docker_build(service)
-            ids[service] = call(['docker', 'image', 'inspect', images[service], '--format', '{{.Id}}'], capture=True, env=self.env)
+            ids[service] = inspect_image_id(images[service], self.env)
         container = call(['docker', 'create', images['samba-agent']], capture=True, env=self.env)
         try:
             call(['docker', 'cp', container + ':/assay-samba-agent', str(self.dist / ASSETS[2])], env=self.env)
@@ -538,7 +553,7 @@ class Pipeline:
         if set(expected) != set(ASSETS) or any(sha256(self.dist / name) != digest for name, digest in expected.items()):
             raise RuntimeError('Release assets changed after their build')
         for service, reference in images['images'].items():
-            actual = call(['docker', 'image', 'inspect', reference, '--format', '{{.Id}}'], capture=True, env=self.env)
+            actual = inspect_image_id(reference, self.env)
             if actual != images['imageIds'][service]:
                 raise RuntimeError('A verified image tag was changed: ' + service)
         return expected
@@ -677,7 +692,7 @@ class Pipeline:
         if mode == 'offline':
             references = [images[service]['reference'] for service in ['api', 'web']]
             for service, reference in zip(['api', 'web'], references):
-                actual = call(['docker', 'image', 'inspect', reference, '--format', '{{.Id}}'], env=self.env, capture=True)
+                actual = inspect_image_id(reference, self.env)
                 if actual != images[service]['imageId']:
                     raise RuntimeError('Offline bundle source tag differs from the published image')
             bundle = self.state / 'deployment-images.tar.gz'
