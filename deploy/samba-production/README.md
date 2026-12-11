@@ -4,7 +4,7 @@
 
 ## 发布与参数
 
-现行构建与发布以 [Taskfile / Ansible 说明](../../scripts/local-ci/README.md) 为准。
+现行构建与发布以 [Taskfile / Crater 说明](../../scripts/local-ci/README.md) 为准。
 `local:ci` / `local:publish` 构建并发布 API、Web、统一 Agent；既有公司栈使用
 `samba:backup` / `local:deploy:samba`，部门策略另用 `samba:policy`。阶段分开执行，
 不使用旧的 skip_deploy / ACR 分支，不更新 Docker latest。禁删、领导访问与恢复见

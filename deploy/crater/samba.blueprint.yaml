@@ -1,0 +1,117 @@
+name: assay-samba-maintenance
+version: "1.0.0"
+description: Maintain, back up, deploy, and verify an existing Assay and Samba deployment.
+
+params:
+  operation:
+    type: string
+    stage: deploy
+    description: Private remote operation directory (0700)
+  repo:
+    type: string
+    stage: deploy
+    description: Local Assay repository root path
+  params_file:
+    type: string
+    stage: deploy
+    description: Local temporary JSON file containing validated non-secret operation parameters
+  mode:
+    type: string
+    stage: deploy
+    default: "online"
+    description: Transfer mode (online or offline; offline uploads images.tar.gz)
+  bundle:
+    type: string
+    stage: deploy
+    default: ""
+    description: Local path to offline images.tar.gz bundle
+  result:
+    type: string
+    stage: deploy
+    description: Local destination path for the fetched result.json proof
+
+resources:
+  - name: create_operation_dir
+    file:
+      path: "${params.operation}"
+      state: directory
+      mode: "0700"
+
+  - name: copy_maintenance_py
+    deps: [create_operation_dir]
+    copy:
+      src: "${params.repo}/deploy/samba-production/maintenance.py"
+      dest: "${params.operation}/maintenance.py"
+      mode: "0600"
+
+  - name: copy_verify_acl_py
+    deps: [create_operation_dir]
+    copy:
+      src: "${params.repo}/deploy/samba-production/verify_acl.py"
+      dest: "${params.operation}/verify_acl.py"
+      mode: "0600"
+
+  - name: copy_backup_py
+    deps: [create_operation_dir]
+    copy:
+      src: "${params.repo}/deploy/samba-production/backup.py"
+      dest: "${params.operation}/backup.py"
+      mode: "0600"
+
+  - name: copy_db_fingerprint_py
+    deps: [create_operation_dir]
+    copy:
+      src: "${params.repo}/scripts/local-ci/db_fingerprint.py"
+      dest: "${params.operation}/db_fingerprint.py"
+      mode: "0600"
+
+  - name: copy_image_archive_py
+    deps: [create_operation_dir]
+    copy:
+      src: "${params.repo}/scripts/local-ci/image_archive.py"
+      dest: "${params.operation}/image_archive.py"
+      mode: "0600"
+
+  - name: copy_parameters
+    deps: [create_operation_dir]
+    no_log: true
+    copy:
+      src: "${params.params_file}"
+      dest: "${params.operation}/parameters.json"
+      mode: "0600"
+
+  - name: copy_bundle
+    deps: [create_operation_dir]
+    when: 'params.mode == "offline"'
+    copy:
+      src: "${params.bundle}"
+      dest: "${params.operation}/images.tar.gz"
+      mode: "0600"
+
+  - name: run_maintenance
+    deps:
+      - copy_maintenance_py
+      - copy_verify_acl_py
+      - copy_backup_py
+      - copy_db_fingerprint_py
+      - copy_image_archive_py
+      - copy_parameters
+      - copy_bundle
+    no_log: true
+    cmd:
+      argv:
+        - python3
+        - "-c"
+        - "import os,subprocess,sys; op=sys.argv[1]; fd=os.open(op+'/maintenance.log',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); f=os.fdopen(fd,'wb'); p=subprocess.run(['python3',op+'/maintenance.py',op+'/parameters.json'],stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)"
+        - "${params.operation}"
+      async: 10800
+      poll: 10
+
+  - name: fetch_result
+    deps: [run_maintenance]
+    no_log: true
+    fetch:
+      src: "${params.operation}/result.json"
+      dest: "${params.result}"
+      mode: "0600"
+      verify: true

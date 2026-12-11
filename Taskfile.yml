@@ -93,13 +93,13 @@ tasks:
       - task: push:images
       - task: release
   deploy:production:
-    desc: Deploy a rehearsed, published release through Ansible (explicit production action)
+    desc: Deploy a rehearsed, published release through Crater (explicit production action)
     cmds: ['{{.PYTHON}} scripts/local-ci/run.py deploy']
-  tools:ansible:
-    desc: Install the pinned Ansible control environment locally
+  tools:crater:
+    desc: Install the pinned Crater deployment binary locally
     cmds: ['{{.PYTHON}} scripts/local-ci/deployment.py --install-tools']
   deploy:check:
-    desc: Check Ansible syntax without connecting to production
+    desc: Lint Crater deployment blueprints without connecting to production
     cmds:
       - '{{.PYTHON}} scripts/local-ci/deployment.py --syntax-check'
       - '{{.PYTHON}} scripts/local-ci/deployment.py --syntax-check --profile samba'
@@ -110,16 +110,16 @@ tasks:
     desc: Publish locally verified images and binaries; never deploy
     cmds: [{task: publish}]
   local:deploy:
-    desc: Deploy locally verified and rehearsed release through Ansible
+    desc: Deploy locally verified and rehearsed release through Crater
     cmds: [{task: deploy:production}]
   samba:backup:
-    desc: Back up and verify the explicitly selected existing company file-server deployment through Ansible
+    desc: Back up and verify the explicitly selected existing company file-server deployment through Crater
     cmds: ['{{.PYTHON}} scripts/local-ci/company.py backup']
   samba:backup:verify:
     desc: Revalidate an existing full company backup after tooling changes, without downloading images again
     cmds: ['{{.PYTHON}} scripts/local-ci/company.py recheck']
   local:deploy:samba:
-    desc: Deploy verified API/Web/Agent images to an existing company stack through Ansible
+    desc: Deploy verified API/Web/Agent images to an existing company stack through Crater
     cmds: ['{{.PYTHON}} scripts/local-ci/company.py deploy']
   samba:policy:
     desc: Apply an explicit department no-delete policy and leadership access after backup and deployment
@@ -145,7 +145,7 @@ tasks:
     env: {ASSAY_ACTION: publish}
     cmds: ['{{.PYTHON}} scripts/local-ci/actions.py']
   github:deploy:
-    desc: Dispatch Ansible production deployment of an already rehearsed release
+    desc: Dispatch Crater production deployment of an already rehearsed release
     env: {ASSAY_ACTION: deploy}
     cmds: ['{{.PYTHON}} scripts/local-ci/actions.py']
   status:

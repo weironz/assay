@@ -11,7 +11,7 @@
 
 ## 升级与回退
 
-- 按 [Taskfile 发布与 Ansible 部署流程](../../scripts/local-ci/README.md) 发布新版本并完成备份、恢复演练。
+- 按 [Taskfile 发布与 Crater 部署流程](../../scripts/local-ci/README.md) 发布新版本并完成备份、恢复演练。
   新 API 必须包含本次迁移及重新生成的 Prisma Client；只改数据库不能修复旧 Client 的 INT4 编码限制。
 - 迁移会短暂获取 tickets 表锁，应使用现有部署停写窗口。不会删除或重建工单记录。
 - 保留 BIGINT 列，不盲目回退成 INTEGER。恢复超过 24.9 天的工单后，旧 Prisma Client

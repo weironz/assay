@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Existing-company maintenance invoked only by Task/Ansible, never by Web inputs."""
+"""Existing-company maintenance invoked only by Task/Crater, never by Web inputs."""
 import configparser
 import datetime
 try:

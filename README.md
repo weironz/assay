@@ -21,7 +21,7 @@ GreenStor Company Operations Platform（公司运营服务平台）。在现有 
 - **CLI 与 MCP 文档**：[docs/06-Assay CLI.md](docs/06-Assay%20CLI.md)（安装、命令参数、`assay update`、本地 MCP）
 - **工单分享链接**：[docs/08-工单分享链接实现与运维.md](docs/08-工单分享链接实现与运维.md)（外部只读分享、权限边界、安全与运维）
 - **部署文档**：[docs/05-部署文档.md](docs/05-部署文档.md)（IP 直连 / Traefik / Cloudflare Tunnel，含备份与排错）
-- **CI、发布与 Agent 交接**：[scripts/local-ci/README.md](scripts/local-ci/README.md)（Taskfile 两条路线、Ansible、凭据、接手检查表和完成证据）
+- **CI、发布与 Agent 交接**：[scripts/local-ci/README.md](scripts/local-ci/README.md)（Taskfile 两条路线、Crater、凭据、接手检查表和完成证据）
 
 ## 目录结构
 
@@ -112,7 +112,7 @@ docker compose up -d           # 默认读取 docker-compose.yaml，拉取镜像
 - 首次启动自动执行数据库迁移（`prisma migrate deploy`）+ 灌种子 + 创建管理员
 - 仅 `web:80` 对外暴露；postgres / redis / rustfs 均为内部服务
 - 镜像版本可用 `IMAGE_TAG` 覆盖（默认 `latest`，另有 `1.1.0`）
-- 备份见[部署文档 §5](docs/05-部署文档.md#5-备份与恢复)。阿里云工单站的 PostgreSQL 和 RustFS 分别由 Databasus 和 Zerobyte 定时异地备份，发布前的停写快照由 Ansible 调用仓库脚本生成。
+- 备份见[部署文档 §5](docs/05-部署文档.md#5-备份与恢复)。阿里云工单站的 PostgreSQL 和 RustFS 分别由 Databasus 和 Zerobyte 定时异地备份，发布前的停写快照由 Crater 调用仓库脚本生成。
 
 ### 阿里云环境
 
@@ -126,7 +126,7 @@ Cloudflare Tunnel 接入使用独立目录 [deploy/aliyun-Cloudflare-Tunnel](dep
 
 ### 本地 CI 与备用发布
 
-根目录 `Taskfile.yml` 是统一入口：`task local:ci` / `task local:publish` / `task local:deploy` 在本机执行；`task github:ci` / `task github:publish` / `task github:deploy` 触发 GitHub Actions。两条路线共用测试、构建和 Ansible 部署逻辑，发布不会自动部署生产。凭据从环境变量读取。安装、参数、runner 配置和回滚步骤见 [CI 与部署说明](scripts/local-ci/README.md)。
+根目录 `Taskfile.yml` 是统一入口：`task local:ci` / `task local:publish` / `task local:deploy` 在本机执行；`task github:ci` / `task github:publish` / `task github:deploy` 触发 GitHub Actions。两条路线共用测试、构建和 Crater 部署逻辑，发布不会自动部署生产。凭据从环境变量读取。安装、参数、runner 配置和回滚步骤见 [CI 与部署说明](scripts/local-ci/README.md)。
 
 ### GitHub 路线
 
@@ -135,7 +135,7 @@ Cloudflare Tunnel 接入使用独立目录 [deploy/aliyun-Cloudflare-Tunnel](dep
 不再提供另一套直接 SSH/ACR 部署流程，也不推送 `latest`。
 
 生产是独立的 `task github:deploy`：要求同一提交的验证、发布和生产副本升级/回退演练记录，
-通过 Ansible 完成完整备份、仅 API/Web 更新和数据保留检查。部署沿用服务器的 Compose、
+通过 Crater 完成完整备份、仅 API/Web 更新和数据保留检查。部署沿用服务器的 Compose、
 环境配置和数据卷，不用仓库模板覆盖；具体 runner、环境变量和 Secrets 配置见上述说明。
 
 ## 镜像体积

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task/Ansible controller for the existing company file-server deployment."""
+"""Task/Crater controller for the existing company file-server deployment."""
 import argparse
 import datetime
 import gzip
@@ -26,7 +26,7 @@ def published_runtime(ci, host, directory, recovering=False):
     if identity['version']!=ci.version or any(any(v.get(k)!=value for k,value in identity.items()) for v in values.values()):
         raise RuntimeError('Installed release provenance does not match')
     changed=[n for n in subprocess.check_output(['git','diff','--name-only','-z','--no-renames',manifest['commit'],'HEAD'],text=True,encoding='utf-8',errors='replace').split('\0') if n]
-    if any(not (n in ('Taskfile.yml','README.md') or n.startswith(('scripts/local-ci/','deploy/ansible/','deploy/samba-production/','docs/'))) for n in changed):
+    if any(not (n in ('Taskfile.yml','README.md') or n.startswith(('scripts/local-ci/','deploy/crater/','deploy/samba-production/','docs/'))) for n in changed):
         raise RuntimeError('Application source changed; use the full release/deployment pipeline')
     release=values['release'];verified=values['verified'];upgrade=values['upgrade']
     if manifest['images']!=release['images'] or manifest['verification']!=verified:

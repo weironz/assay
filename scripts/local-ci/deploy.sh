@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared Ansible deployment helper; publish/release never invoke this file.
+# Shared Crater deployment helper; publish/release never invoke this file.
 set -Eeuo pipefail
 umask 077
 deploy_dir=$1

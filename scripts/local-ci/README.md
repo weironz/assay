@@ -1,8 +1,9 @@
-# Taskfile 统一 CI、发布与 Ansible 部署
+# Taskfile 统一 CI、发布与 Crater 部署
 
 根目录 `Taskfile.yml` 是统一触发入口。本地与 GitHub 两条路线执行相同的 Python 管线；
-生产部署统一进入 `deploy/ansible/deploy.yml`，由 Ansible 传送并执行已有的备份、部署、
-数据保留校验与恢复脚本。参考 Cormex 的环境变量 inventory 模式，未复制其应用配置。
+生产部署统一进入 `deploy/crater/deploy.blueprint.yaml`（公司 Samba 栈使用 `deploy/crater/samba.blueprint.yaml`），
+由跨平台部署引擎 [Crater](https://github.com/weironz/crater) 传送并执行已有的备份、部署、
+数据保留校验与恢复脚本。参考 Cormex 的环境变量目标模式，未复制其应用配置。
 
 | 阶段 | 当前机器执行 | 提交 GitHub Actions |
 | --- | --- | --- |
@@ -50,7 +51,7 @@ task local:publish          # 推 Docker Hub 和 GitHub Release；不更新生�
 # 仅当本次目标包含生产部署：在同一执行机准备该生产的私有完整副本，
 # 设置 LOCAL_CI_UPGRADE_BACKUP_DIR，核对 DEPLOY_* 后继续。
 task test:upgrade           # 恢复、迁移、数据/对象校验及旧程序兼容演练
-task local:deploy           # Ansible：最终停写备份、更新、校验、开放 Web
+task local:deploy           # Crater：最终停写备份、更新、校验、开放 Web
 ```
 
 只发布时执行到 `local:publish` 即完成对应目标。GitHub 路线用 `github:ci` / `github:publish` /
@@ -59,7 +60,7 @@ task local:deploy           # Ansible：最终停写备份、更新、校验、�
 不要并行对同一状态目录运行两条发布流程，也不要复制/编辑 JSON 记录来跳过演练。
 
 阿里云工单站由 Databasus 和 Zerobyte 执行定时异地备份，详见[部署文档 §5](../../docs/05-部署文档.md#5-备份与恢复)。
-Ansible 每次生产部署从控制机源码上传备份脚本，在停写窗口生成并验证本次回滚快照。保管回滚快照时，同时保留对应的配置、认证密钥和可用的回滚镜像。
+Crater 每次生产部署从控制机源码上传备份脚本（自动规范为 LF 行尾），在停写窗口生成并验证本次回滚快照。保管回滚快照时，同时保留对应的配置、认证密钥和可用的回滚镜像。
 
 ### 实现在哪里
 
@@ -69,7 +70,7 @@ Ansible 每次生产部署从控制机源码上传备份脚本，在停写窗口
 | [`.github/workflows/ci-cd.yml`](../../.github/workflows/ci-cd.yml) | 手动触发检查、构建发布及独立生产部署，调用同一 Taskfile |
 | [`run.py`](run.py) | 源码与产物校验记录、测试/构建、镜像推送、Release 与部署前置检查 |
 | [`actions.py`](actions.py)、[`actions_check.py`](actions_check.py)、[`actions_deploy.py`](actions_deploy.py) | Actions 提交/SHA 核对、runner 检查、临时密钥文件适配 |
-| [`deployment.py`](deployment.py)、[`deploy/ansible`](../../deploy/ansible) | 环境变量目标、严格主机校验、Ansible 传送/执行与完成凭证回传 |
+| [`deployment.py`](deployment.py)、[`deploy/crater`](../../deploy/crater) | 环境变量目标、严格主机校验、Crater 蓝图传送/执行与完成凭证回传 |
 | [`deploy.sh`](deploy.sh)、[`deploy_config.py`](deploy_config.py) | 主机锁、配置边界、最终备份、仅 API/Web 更新、失败恢复 |
 | [`backup.sh`](../backup.sh)、[`backup-s3.cjs`](../backup-s3.cjs) | PostgreSQL、S3 当前对象、配置与恢复密钥备份 |
 | [`upgrade.py`](upgrade.py)、[`db_fingerprint.py`](db_fingerprint.py) | 隔离恢复、升级/旧程序兼容演练及原记录完整性校验 |
@@ -98,9 +99,7 @@ Ansible 每次生产部署从控制机源码上传备份脚本，在停写窗口
 
 ## 控制机安装
 
-`Taskfile.yml` 与 `scripts/local-ci/`（`doctor`、`test:*`、`build:*`、`local:ci`、`local:publish`、`test:upgrade`、`github:*`）支持在 **Linux x86_64、macOS 与 Windows（配 Docker Desktop + Git Bash）** 原生运行，要求 Python **3.12+**、Docker（Compose v2、Buildx）、Git、GitHub CLI、Node.js、Rust stable（rustfmt、clippy）。API/Web 在 Docker 内安装依赖并测试；Windows 上自动使用原生 `x86_64-pc-windows-msvc` 编译 Windows CLI，无需安装 `cargo-xwin` / LLVM，Samba Agent 测试自动在 Linux 容器内执行。
-
-**当前仅 Ansible 生产部署入口**（`tools:ansible`、`deploy:check`、`local:deploy`、`samba:*`、`local:deploy:samba`）仍依赖 Linux / macOS / WSL 控制机（Ansible 官方不支持原生 Windows 控制机）；Windows 上调用这些入口会明确拒绝并提示，不会静默跳过校验。
+`Taskfile.yml`、`scripts/local-ci/` 与 Crater 生产部署入口（`tools:crater`、`deploy:check`、`doctor`、`test:*`、`build:*`、`local:ci`、`local:publish`、`test:upgrade`、`local:deploy`、`samba:*`、`local:deploy:samba`、`github:*`）支持在 **Linux x86_64、macOS 与 Windows（配 Docker Desktop + Git Bash）** 原生运行，要求 Python **3.12+**、Docker（Compose v2、Buildx）、Git、GitHub CLI、Node.js、Rust stable（rustfmt、clippy）与 Crater（`v0.3.6`）。API/Web 在 Docker 内安装依赖并测试；Windows 上自动使用原生 `x86_64-pc-windows-msvc` 编译 Windows CLI，无需安装 `cargo-xwin` / LLVM，Samba Agent 测试自动在 Linux 容器内执行。
 
 Task 固定使用 v3.54.0。从 [官方 Release](https://github.com/go-task/task/releases/tag/v3.54.0)
 下载对应平台压缩包及 `task_checksums.txt`，校验 SHA256 后把 `task` 放到 PATH。
@@ -108,7 +107,7 @@ Task 固定使用 v3.54.0。从 [官方 Release](https://github.com/go-task/task
 ```bash
 task --version
 task --list
-task tools:ansible
+task tools:crater
 task deploy:check
 rustup target add x86_64-pc-windows-msvc
 cargo install cargo-xwin --version 0.23.1 --locked
@@ -116,9 +115,9 @@ cargo install cargo-xwin --version 0.23.1 --locked
 task doctor
 ```
 
-`tools:ansible` 在被忽略的 `.local-ci/tools/ansible` 创建 venv，安装固定的 ansible-core 2.21.6。
-可以使用 PATH 中已安装的 Ansible；团队控制机应保持同一版本。
-`deploy:check` 仅做语法检查，不读取生产凭据、不连接服务器。
+`tools:crater` 从 [Crater Release](https://github.com/weironz/crater/releases/tag/v0.3.6) 下载当前平台对应的固定版本二进制（Windows `x86_64` / Linux `x86_64`），严格校验 `SHA256SUMS` 后安装到被忽略的 `.local-ci/tools/crater/`。
+也可以使用 PATH 或 `~/.local/bin` 中已安装的 Crater（或通过 `CRATER_BIN` 指定）；团队控制机应保持同一版本。
+`deploy:check` 通过 `crater lint --strict` 对两份蓝图做静态校验，不读取生产凭据、不连接服务器。
 LLVM 的 clang-cl、lld-link、llvm-lib、llvm-dlltool 必须都在 PATH。
 cargo-xwin 首次下载 Windows SDK 并缓存，请遵守其许可。
 
@@ -168,10 +167,10 @@ task local:publish
 任务不自动改版本、切分支或提交源码；源码或镜像/二进制变化会使原校验记录失效。
 `auth:check` 不发布、不部署，真实写权限仍由发布操作验证。
 
-## 生产 Ansible 配置
+## 生产 Crater 配置
 
 既有 Samba 文件服务器使用独立的 `samba:backup`、`local:deploy:samba`、`samba:runtime`、`samba:policy` 入口，
-同样通过 Ansible，详见 [部门禁删与领导访问](../../docs/samba/03-目录禁删权限.md)。
+同样通过 Crater，详见 [部门禁删与领导访问](../../docs/samba/03-目录禁删权限.md)。
 部署后先用 `samba:runtime` 核对已发布程序和备份，再做策略维护。仅变更运维工具时，
 提交并执行 `test:deployment` 后可重新登记运行证明；应用源码变化必须走完整新发布。
 新运维源码与原发布源码分别记录，原 CI/发布/部署记录保持不变。
@@ -205,16 +204,16 @@ Web 会短暂维护，AD 不重启。其他漂移拒绝处理，验证失败恢�
 | `DEPLOY_PORT` | 默认 `22` |
 | `DEPLOY_KNOWN_HOSTS` | 必填；已由可信渠道验证的 known_hosts 文件路径，不做首次连接自动信任 |
 | `DEPLOY_SSH_KEY` | 可选；本机私钥路径，也支持已有 SSH agent |
-| `DEPLOY_SSH_CONFIG` | 可选；本机 SSH 配置文件路径 |
-| `DEPLOY_PASSWORD` | 可选 SSH 密码，环境注入，不写参数文件或命令行；推荐密钥 |
-| `DEPLOY_BECOME` | 默认 `false`；非 root 用户需要提权时设置 `true` |
-| `DEPLOY_BECOME_PASSWORD` | 可选提权密码；仅 Ansible 子进程可见 |
+| `DEPLOY_SSH_CONFIG` | 可选；本机 SSH 配置文件路径（支持直连配置，不支持 ProxyJump/ProxyCommand/Match/Include） |
+| `DEPLOY_PASSWORD` | 可选 SSH 密码，仅通过 `CRATER_SSH_PASSWORD` 环境变量注入，不写参数文件或命令行；推荐密钥 |
+| `DEPLOY_BECOME` | 默认 `false`（`samba` profile 默认 `true`）；非 root 用户需要提权时设置 `true` |
+| `DEPLOY_BECOME_PASSWORD` | 可选提权密码；仅通过 `CRATER_BECOME_PASSWORD` 对 Crater 子进程可见 |
 | `DEPLOY_OFFLINE` | `true` 导出并传输已经发布的本地镜像；默认 `false` 按 digest 拉取 |
 | `LOCAL_CI_UPGRADE_BACKUP_DIR` | 仓库外的受保护生产副本，用于独立升级/回退演练 |
 
 旧 `LOCAL_CI_DEPLOY_*` / `LOCAL_CI_SSH_CONFIG` 不再选择目标，避免两套参数意外连错机器。
-严格主机指纹检查强制开启，不能通过继承的 `ANSIBLE_*` 环境变量关闭。
-密码方式要求控制机上的 OpenSSH 支持 Ansible 的密码机制；优先使用密钥或 SSH agent。
+严格主机指纹检查强制开启（`--strict-host-key` + `--known-hosts`），不能通过继承的 `CRATER_*` 环境变量关闭。
+密码与私钥方式均由 Crater 内置纯 Rust SSH/SFTP 引擎完成，不依赖控制机本机 OpenSSH 客户端；优先使用密钥。
 目标用户须具备 Docker、现有目录及 `/run/lock` 的所需权限，或通过 become 提权。
 
 ```bash
@@ -228,14 +227,14 @@ task local:deploy
 演练副本须含 PostgreSQL、对象归档/清单、来源与原运行镜像证明，详见
 [升级说明](upgrade-v1.3.12.md) 及 `upgrade.py`。
 
-Ansible 在目标创建独立 `0700` 操作目录，传送脚本后按 argv 执行，避免 stdin 被备份子进程消费。
+Crater 在目标创建独立 `0700` 操作目录，通过流式 SFTP 传送规范为 LF 的脚本后按 argv 异步执行（`stdin=/dev/null`），避免 stdin 被备份子进程消费。
 镜像准备和配置预检后暂停 Web/API 写入，备份 PostgreSQL、全部 S3 对象及恢复配置，验证备份；
 仅升级 API/Web，逐条检查原工单、正文、密码哈希、角色、附件绑定，检查通过才开放 Web。
 数据库/Redis/RustFS 容器和数据卷必须保持。Samba Agent 不在此工单站点升级流程内。
-成功后还必须取回精确匹配版本、镜像 ID、`dataPreserved=true` 的完成证明，才能登记部署成功。
+成功后还必须经流式 SFTP（自动校验 SHA256）取回精确匹配版本、镜像 ID、`dataPreserved=true` 的完成证明，才能登记部署成功。
 
-失败时既有脚本尝试恢复原 Compose、环境配置和 API/Web；Ansible 会报告失败，日志保存在
-本次操作目录 `ansible-deploy.log`。保留的备份、指纹、配置和日志都不上传到 GitHub。
+失败时既有脚本尝试恢复原 Compose、环境配置和 API/Web；Crater 会中止并报告失败，日志保存在
+本次操作目录 `crater-deploy.log`（公司栈为 `maintenance.log`）。保留的备份、指纹、配置和日志都不上传到 GitHub。
 应用回退不覆盖数据库，也不自动撤销迁移，避免覆盖部署后的新工单；数据库恢复须单独处理。
 
 ## GitHub Actions 路线
@@ -289,10 +288,10 @@ GitHub Release 含 Linux musl CLI、Windows MSVC CLI、Linux musl Samba Agent、
 本次工具调整可单独验证，不需要重复发布旧版本或重启生产：
 
 ```bash
-task tools:ansible
+task tools:crater
 task deploy:check
 task test:deployment
 ```
 
-部署测试包含真实 Ansible 在临时本机 fixture 上的传送、执行、完成凭证回传和失败中止；
+部署测试包含真实 Crater 蓝图静态严格校验（`crater lint --strict`）、在线/离线 `--dry-run` 计划验证、CRLF→LF 规范化、Samba 演练拉取校验，以及 Linux 上的真实本机 fixture 执行、完成凭证回传和失败中止；
 不连接生产、不复制真实用户数据。完整发布前仍需运行 `task local:ci` 和私有副本演练。

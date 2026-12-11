@@ -72,7 +72,7 @@ jobs:
         with: {fetch-depth: 0, persist-credentials: false}
       - name: Validate source and persistent runner state
         run: python3 scripts/local-ci/actions_check.py
-      - name: Deploy through Taskfile and the shared Ansible playbook
+      - name: Deploy through Taskfile and the shared Crater blueprint
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}

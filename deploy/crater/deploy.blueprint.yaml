@@ -1,0 +1,138 @@
+name: assay-deploy
+version: "1.0.0"
+description: Deploy a verified Assay release with pre-deploy backup and data preservation proof.
+
+params:
+  operation:
+    type: string
+    stage: deploy
+    description: Private remote operation directory (0700)
+  repo:
+    type: string
+    stage: deploy
+    description: Local Assay repository root path
+  args_file:
+    type: string
+    stage: deploy
+    description: Local temporary JSON file containing the 12 validated deploy.sh arguments
+  mode:
+    type: string
+    stage: deploy
+    default: "online"
+    description: Deployment mode (online or offline)
+  bundle:
+    type: string
+    stage: deploy
+    default: ""
+    description: Local path to offline images.tar.gz bundle
+  sums:
+    type: string
+    stage: deploy
+    default: ""
+    description: Local path to offline images.sha256 file
+  result:
+    type: string
+    stage: deploy
+    description: Local destination path for the fetched deployment-result.json proof
+
+resources:
+  - name: create_operation_dir
+    file:
+      path: "${params.operation}"
+      state: directory
+      mode: "0700"
+
+  - name: create_tools_dir
+    deps: [create_operation_dir]
+    file:
+      path: "${params.operation}/tools"
+      state: directory
+      mode: "0700"
+
+  - name: copy_backup_sh
+    deps: [create_tools_dir]
+    copy:
+      src: "${params.repo}/scripts/backup.sh"
+      dest: "${params.operation}/tools/backup.sh"
+      mode: "0600"
+
+  - name: copy_backup_s3
+    deps: [create_tools_dir]
+    copy:
+      src: "${params.repo}/scripts/backup-s3.cjs"
+      dest: "${params.operation}/tools/backup-s3.cjs"
+      mode: "0600"
+
+  - name: copy_db_fingerprint
+    deps: [create_tools_dir]
+    copy:
+      src: "${params.repo}/scripts/local-ci/db_fingerprint.py"
+      dest: "${params.operation}/tools/db_fingerprint.py"
+      mode: "0600"
+
+  - name: copy_deploy_config
+    deps: [create_tools_dir]
+    copy:
+      src: "${params.repo}/scripts/local-ci/deploy_config.py"
+      dest: "${params.operation}/tools/deploy_config.py"
+      mode: "0600"
+
+  - name: copy_deploy_sh
+    deps: [create_tools_dir]
+    copy:
+      src: "${params.repo}/scripts/local-ci/deploy.sh"
+      dest: "${params.operation}/tools/deploy.sh"
+      mode: "0600"
+
+  - name: copy_args
+    deps: [create_tools_dir]
+    no_log: true
+    copy:
+      src: "${params.args_file}"
+      dest: "${params.operation}/tools/args.json"
+      mode: "0600"
+
+  - name: copy_bundle
+    deps: [create_operation_dir]
+    when: 'params.mode == "offline"'
+    copy:
+      src: "${params.bundle}"
+      dest: "${params.operation}/images.tar.gz"
+      mode: "0600"
+
+  - name: copy_sums
+    deps: [create_operation_dir]
+    when: 'params.mode == "offline"'
+    copy:
+      src: "${params.sums}"
+      dest: "${params.operation}/images.sha256"
+      mode: "0600"
+
+  - name: run_deploy
+    deps:
+      - copy_backup_sh
+      - copy_backup_s3
+      - copy_db_fingerprint
+      - copy_deploy_config
+      - copy_deploy_sh
+      - copy_args
+      - copy_bundle
+      - copy_sums
+    no_log: true
+    cmd:
+      argv:
+        - python3
+        - "-c"
+        - "import json,os,subprocess,sys; op=sys.argv[1]; args=json.load(open(op+'/tools/args.json',encoding='utf-8')); assert isinstance(args,list) and len(args)==12 and args[1]==op; fd=os.open(op+'/crater-deploy.log',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600); f=os.fdopen(fd,'wb'); p=subprocess.run(['bash',op+'/tools/deploy.sh',*args],stdin=subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT); f.close(); sys.exit(p.returncode)"
+        - "${params.operation}"
+      async: 3600
+      poll: 5
+
+  - name: fetch_result
+    deps: [run_deploy]
+    no_log: true
+    fetch:
+      src: "${params.operation}/deployment-result.json"
+      dest: "${params.result}"
+      mode: "0600"
+      verify: true
