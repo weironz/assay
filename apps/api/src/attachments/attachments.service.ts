@@ -24,6 +24,7 @@ import {
   detectRasterImageMime,
   extOf,
   isRasterImageMime,
+  normalizeAttachmentFileName,
 } from './limits';
 import type { DeletionDrainResult } from './deletion-queue';
 import {
@@ -121,8 +122,9 @@ export class AttachmentsService {
   /** 先按扩展名挡一道（便宜且不读盘）；真正的 MIME 由 resolveMime 决定。 */
   private assertFileName(file: Express.Multer.File, kind?: string) {
     if (!file?.path) throw new BadRequestException('未收到文件');
+    const fileName = normalizeAttachmentFileName(file.originalname);
     if (kind === 'inline') return;
-    if (!ALLOWED_EXTS.includes(extOf(file.originalname))) {
+    if (!ALLOWED_EXTS.includes(extOf(fileName))) {
       throw new BadRequestException(
         `不支持的文件格式，仅支持：${ALLOWED_EXTS.join('、')}`,
       );
@@ -183,7 +185,7 @@ export class AttachmentsService {
    * 白名单挡；但同样只接受真实的位图，SVG/HTML 一律拒绝。
    */
   private async resolveMime(file: Express.Multer.File, kind?: string) {
-    const ext = extOf(file.originalname);
+    const ext = extOf(normalizeAttachmentFileName(file.originalname));
     if (kind === 'inline') {
       const detected = await this.readImageMime(file);
       if (!detected) {
@@ -251,7 +253,8 @@ export class AttachmentsService {
     isInline: boolean,
   ) {
     await this.assertQuota(user, ticketId, file.size);
-    const objectKey = this.buildKey(ticketId ?? 'draft', file.originalname);
+    const fileName = normalizeAttachmentFileName(file.originalname);
+    const objectKey = this.buildKey(ticketId ?? 'draft', fileName);
 
     await recordPendingUpload(this.prisma, objectKey);
 
@@ -271,7 +274,7 @@ export class AttachmentsService {
           data: {
             ticketId,
             messageId: messageId ?? null,
-            fileName: file.originalname,
+            fileName,
             objectKey,
             fileSize: file.size,
             mime,
@@ -425,7 +428,7 @@ export class AttachmentsService {
     }
     // 返回流而不是 Buffer：512MB 的附件整包读进内存下载一次就够呛
     const stream = await this.storage.getStream(rec.objectKey);
-    return { rec, stream };
+    return { rec: { ...rec, fileName: normalizeAttachmentFileName(rec.fileName) }, stream };
   }
 
   private serialize(r: {
@@ -438,7 +441,7 @@ export class AttachmentsService {
   }) {
     return {
       id: r.id,
-      fileName: r.fileName,
+      fileName: normalizeAttachmentFileName(r.fileName),
       fileSize: r.fileSize,
       mime: r.mime,
       ticketId: r.ticketId,

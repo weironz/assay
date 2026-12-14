@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
 import { CodeBlockTail, CODE_BLOCK_OPTIONS, InstantCodeBlock, codeBlockShortcutFromLine } from '../lib/editor-code-block';
+import { ListBackspace, MarkdownShortcuts } from '../lib/editor-markdown';
 import { MarkdownLink } from '../lib/editor-markdown-link';
 
 interface Props {
@@ -94,8 +95,10 @@ export default function RichEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ codeBlock: CODE_BLOCK_OPTIONS }),
+      MarkdownShortcuts,
       InstantCodeBlock,
       CodeBlockTail,
+      ListBackspace,
       Image,
       MarkdownLink.configure({ openOnClick: false }),
       // 占位符必须由扩展渲染：它负责给空段落加 is-editor-empty 和

@@ -16,6 +16,7 @@ import {
   ALLOWED_EXTS,
   assertAttachmentSize,
   extOf,
+  normalizeAttachmentFileName,
 } from '../attachments/limits';
 import { PlatformService } from './platform.service';
 import { BusinessKind, serializable, writeActivity } from './business';
@@ -32,6 +33,7 @@ export class BusinessFilesService {
   private serialize(record: any) {
     return {
       ...record,
+      fileName: normalizeAttachmentFileName(record.fileName),
       url: '/operations/attachments/' + record.id + '/download',
       objectKey: undefined,
     };
@@ -55,7 +57,8 @@ export class BusinessFilesService {
     try {
       await this.platform.subject(user, kind, id, true);
       assertAttachmentSize(file);
-      if (!ALLOWED_EXTS.includes(extOf(file.originalname)))
+      const fileName = normalizeAttachmentFileName(file.originalname);
+      if (!ALLOWED_EXTS.includes(extOf(fileName)))
         throw new BadRequestException('不支持的文件格式');
       const key = 'business/' + kind + '/' + id + '/' + randomUUID();
       await recordPendingUpload(this.db, key);
@@ -70,7 +73,7 @@ export class BusinessFilesService {
           data: {
             kind,
             entityId: id,
-            fileName: file.originalname,
+            fileName,
             objectKey: key,
             fileSize: file.size,
             mime: file.mimetype,
@@ -105,6 +108,9 @@ export class BusinessFilesService {
     });
     if (!record) throw new NotFoundException('附件不存在');
     await this.platform.subject(user, record.kind, record.entityId);
-    return { record, stream: await this.storage.getStream(record.objectKey) };
+    return {
+      record: { ...record, fileName: normalizeAttachmentFileName(record.fileName) },
+      stream: await this.storage.getStream(record.objectKey),
+    };
   }
 }

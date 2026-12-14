@@ -60,10 +60,45 @@ export const UPLOAD_TMP_DIR = getConfig().files.uploadTmpDir;
  */
 export const createAttachmentUploadOptions = () => ({
   storage: diskStorage({ destination: UPLOAD_TMP_DIR || tmpdir() }),
+  // 浏览器按 UTF-8 发送 multipart Content-Disposition filename，busboy 默认按 latin1
+  // 解析会导致中文文件名乱码；显式设为 utf8。
+  defParamCharset: 'utf8',
   // +1 是必要的：busboy 在字节数「达到」limit 时就判超限，不是超过才判。
   // 直接填 MAX 会让正好 512MB 的文件被拒，而界面写的是「不得超过 512M」，两边对不上。
   limits: { fileSize: MAX_ATTACHMENT_BYTES + 1 },
 });
+
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * 规范化上传或历史记录里的附件文件名：
+ * - 当字符串全为单字节（0x00..0xFF）且含高位字节（0x80..0xFF），且按 latin1 还原出的
+ *   字节流是严格合法 UTF-8 时，还原为 UTF-8（修复旧版 busboy 按 latin1 解码导致的中文乱码）。
+ * - 已是正确 UTF-8、纯 ASCII 或非 UTF-8 Latin-1 文件名保持原样，不会二次转码或破坏。
+ */
+export function normalizeAttachmentFileName(raw: string): string {
+  if (!raw) return raw;
+  let hasHighLatin1 = false;
+  let allSingleByte = true;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code > 0xff) {
+      allSingleByte = false;
+      break;
+    }
+    if (code >= 0x80) hasHighLatin1 = true;
+  }
+  let decoded = raw;
+  if (allSingleByte && hasHighLatin1) {
+    try {
+      const bytes = Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
+      decoded = utf8Decoder.decode(bytes);
+    } catch {
+      decoded = raw;
+    }
+  }
+  return decoded.replace(/[\r\n\0]/g, '').trim() || raw;
+}
 
 /**
  * multer 的 limit 是 MAX + 1（busboy 在「达到」时就判超限），真正的大小边界

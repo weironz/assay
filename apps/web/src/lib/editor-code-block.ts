@@ -19,7 +19,7 @@ export const InstantCodeBlock = Extension.create({
   },
   addInputRules() {
     const codeBlock = textblockTypeInputRule({
-      find: /^```$/,
+      find: /^(?:```|~~~)$/,
       type: this.editor.schema.nodes.codeBlock,
     });
     return [new InputRule({

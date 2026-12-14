@@ -23,6 +23,7 @@ test('saved ticket code keeps its language while dropping unrelated CSS classes'
     cleanHtml('<pre class="layout"><code class="language-ts layout">const x = 1;</code></pre><p class="language-ts">text</p>'),
     '<pre><code class="language-ts">const x = 1;</code></pre><p>text</p>',
   );
+  assert.equal(cleanHtml('<h4>H4</h4><h5>H5</h5><h6>H6</h6><hr /><s>old</s>'), '<h4>H4</h4><h5>H5</h5><h6>H6</h6><hr /><s>old</s>');
 });
 
 test('environment/SLA/date filters intersect ticket visibility; list and count use exactly the same scope', async () => {

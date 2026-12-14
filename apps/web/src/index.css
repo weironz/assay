@@ -78,18 +78,31 @@ body {
 .tiptap h1, .rich h1 { font-size: 1.4em; font-weight: 700; margin: 0.5em 0; }
 .tiptap h2, .rich h2 { font-size: 1.2em; font-weight: 700; margin: 0.5em 0; }
 .tiptap h3, .rich h3 { font-size: 1.05em; font-weight: 600; margin: 0.5em 0; }
+.tiptap h4, .rich h4, .tiptap h5, .rich h5, .tiptap h6, .rich h6 { font-size: 1em; font-weight: 600; margin: 0.45em 0; }
 .tiptap p, .rich p { margin: 0.4em 0; }
 .tiptap ul, .rich ul { list-style: disc; padding-left: 1.4em; margin: 0.4em 0; }
 .tiptap ol, .rich ol { list-style: decimal; padding-left: 1.4em; margin: 0.4em 0; }
 .tiptap blockquote, .rich blockquote {
   border-left: 3px solid #cbd5e1; padding-left: 0.8em; color: #64748b; margin: 0.5em 0;
 }
+.tiptap hr, .rich hr { border: 0; border-top: 1px solid #cbd5e1; margin: 0.8em 0; }
+.dark .tiptap hr, .dark .rich hr { border-top-color: #374151; }
 .tiptap pre, .rich pre {
   background: #0f172a; color: #e2e8f0; padding: 0.6em 0.8em;
   border-radius: 6px; overflow-x: auto; font-size: 0.85em; margin: 0.5em 0;
 }
 .tiptap code, .rich code { font-family: ui-monospace, monospace; }
-.tiptap img, .rich img { max-width: 100%; border-radius: 6px; margin: 0.4em 0; }
+.tiptap :not(pre) > code, .rich :not(pre) > code {
+  background: #f1f5f9; color: #0f172a; padding: 0.1em 0.35em;
+  border-radius: 4px; font-size: 0.9em;
+}
+.dark .tiptap :not(pre) > code, .dark .rich :not(pre) > code {
+  background: #1e293b; color: #e2e8f0;
+}
+.tiptap img, .rich img { max-width: 100%; height: auto; border-radius: 6px; margin: 0.4em 0; }
+/* 编辑态图片限制高度并等比缩放，避免高分辨率截图铺满整个编辑窗口 */
+.tiptap img { display: block; width: auto; max-height: 320px; object-fit: contain; }
+.tiptap img.ProseMirror-selectednode { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
 /* 只有展示态正文可点开放大；编辑器里的图仍保持编辑语义 */
 .rich img { cursor: zoom-in; }
 .tiptap a, .rich a { color: #2563eb; text-decoration: underline; }

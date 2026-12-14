@@ -9,7 +9,7 @@ export function cleanHtml(dirty: string): string {
   return sanitizeHtml(dirty, {
     allowedTags: [
       'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del',
-      'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote',
       'code', 'pre', 'a', 'img', 'hr',
     ],
     allowedAttributes: {
