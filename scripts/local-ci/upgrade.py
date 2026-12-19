@@ -12,9 +12,125 @@ import re
 import secrets
 
 from db_fingerprint import capture, assert_preserved
-from image_archive import metadata, config_digest
+from image_archive import allowed_ids, config_digest, metadata
 
 ROOT = Path(__file__).resolve().parents[2]
+_ROLE_TOKEN_RE = re.compile(r'(?:(?:GROUP|USER)\s+)?(?:"((?:[^"]|"")+)"|([A-Za-z_][A-Za-z0-9_$]*))', re.IGNORECASE)
+_BUILTIN_ROLES = {'ci', 'public', 'current_user', 'session_user', 'current_role'}
+_ROLE_STATEMENT_RES = (
+    re.compile(r'^\s*(?:ALTER\s+DEFAULT\s+PRIVILEGES\b.*?\s+)?GRANT\b.*?\bTO\s+(.+?)\s*;\s*$', re.IGNORECASE),
+    re.compile(r'^\s*(?:ALTER\s+DEFAULT\s+PRIVILEGES\b.*?\s+)?REVOKE\b.*?\bFROM\s+(.+?)\s*;\s*$', re.IGNORECASE),
+    re.compile(r'^\s*ALTER\b.*?\bOWNER\s+TO\s+(.+?)\s*;\s*$', re.IGNORECASE),
+    re.compile(r'^\s*ALTER\s+DEFAULT\s+PRIVILEGES\b.*?\bFOR\s+(?:ROLE|USER)\s+(.+?)\s+(?:IN\s+SCHEMA\b|GRANT\b|REVOKE\b)', re.IGNORECASE),
+)
+
+
+def _extract_role_names(spec):
+    cleaned = re.sub(r'\s+GRANTED\s+BY\s+(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\s*$', '', spec, flags=re.IGNORECASE)
+    cleaned = re.sub(r'\s+WITH\s+(?:GRANT|ADMIN)\s+OPTION\s*$', '', cleaned, flags=re.IGNORECASE)
+    roles = []
+    for match in _ROLE_TOKEN_RE.finditer(cleaned):
+        quoted, bare = match.groups()
+        if quoted is not None:
+            name = quoted.replace('""', '"')
+            if not name or '\x00' in name or '\n' in name or '\r' in name:
+                continue
+            if name == 'ci' or name.lower().startswith('pg_'):
+                continue
+        else:
+            name = bare.lower()
+            if name in _BUILTIN_ROLES or name.startswith('pg_'):
+                continue
+        roles.append(name)
+    return roles
+
+
+def referenced_roles(sql, owner):
+    """Collect non-builtin PostgreSQL roles referenced outside COPY data blocks."""
+    ordered = []
+    seen = set()
+    def add(name):
+        if not name:
+            return
+        lowered = name.lower()
+        if lowered in _BUILTIN_ROLES or lowered.startswith('pg_') or name in seen:
+            return
+        seen.add(name)
+        ordered.append(name)
+
+    add(owner)
+    in_copy = False
+    extra = set()
+    for line in sql.splitlines():
+        if in_copy:
+            if line == r'\.':
+                in_copy = False
+            continue
+        if re.match(r'^\s*COPY\b.+\bFROM\s+stdin\s*;\s*$', line, re.IGNORECASE):
+            in_copy = True
+            continue
+        for pattern in _ROLE_STATEMENT_RES:
+            match = pattern.match(line)
+            if match:
+                extra.update(_extract_role_names(match.group(1)))
+    for name in sorted(extra):
+        add(name)
+    return ordered
+
+
+def _docker_inspect_image(reference):
+    proc = subprocess.run(['docker', 'image', 'inspect', reference], text=True, capture_output=True)
+    if proc.returncode:
+        return None
+    return json.loads(proc.stdout)[0]
+
+
+def resolve_rollback_images(backup, source, inspect_image=_docker_inspect_image):
+    rollback = dict(source.get('rollbackImages', {}))
+    archive_path = backup / 'source-images.tar.gz'
+    archive_metadata = None
+
+    def load_archive():
+        nonlocal archive_metadata
+        if archive_metadata is None and archive_path.is_file():
+            archive_metadata = metadata(archive_path)
+        return archive_metadata
+
+    for service in ('api', 'web'):
+        reference = rollback.get(service)
+        if not reference:
+            raise RuntimeError('Supply both original runtime images for the rollback rehearsal')
+        source_id = source[service + 'ImageId']
+        item = inspect_image(reference)
+        valid_ids = None
+        if item is None and archive_path.is_file():
+            values = load_archive()
+            expected_config = config_digest(values, source_id)
+            valid_ids = allowed_ids(values, expected_config)
+            candidates = [expected_config] + sorted(d for d in valid_ids if d != expected_config)
+            for candidate in candidates:
+                item = inspect_image(candidate)
+                if item is not None:
+                    rollback[service] = candidate
+                    break
+        if item is None:
+            raise RuntimeError('Original runtime image is unavailable')
+        labels = item['Config'].get('Labels') or {}
+        if item['Id'] != source_id:
+            if valid_ids is None and archive_path.is_file():
+                values = load_archive()
+                expected_config = config_digest(values, source_id)
+                valid_ids = allowed_ids(values, expected_config)
+            if valid_ids is not None and item['Id'] in valid_ids:
+                continue  # Cryptographically verified OCI index <-> manifest <-> config.
+            archive = backup / ('rollback-' + service + '.tar.gz')
+            expected = source.get('rollbackArchiveSha256', {}).get(service)
+            if (not expected or not archive.is_file() or
+                    labels.get('assay.upgrade.source-image-id') != source_id or
+                    labels.get('assay.upgrade.archive-sha256') != expected or
+                    hashlib.sha256(archive.read_bytes()).hexdigest() != expected):
+                raise RuntimeError('Original runtime image provenance or archive checksum does not match')
+    return rollback
 
 
 def rehearse(ci):
@@ -39,30 +155,7 @@ def rehearse(ci):
     info = dict(line.split('=', 1) for line in (backup / 'backup-info.txt').read_text(encoding='utf-8').splitlines() if '=' in line)
     image_info = ci.receipt('build-images')
     ci.local_docker()
-    rollback = dict(source.get('rollbackImages', {}))
-    archive_metadata = None
-    for service in ('api', 'web'):
-        reference = rollback.get(service)
-        if not reference:
-            raise RuntimeError('Supply both original runtime images for the rollback rehearsal')
-        inspected=subprocess.run(['docker','image','inspect',reference],text=True,capture_output=True)
-        if inspected.returncode and (backup/'source-images.tar.gz').is_file():
-            if archive_metadata is None:archive_metadata=metadata(backup/'source-images.tar.gz')
-            reference=config_digest(archive_metadata,source[service+'ImageId'])
-            rollback[service]=reference
-            inspected=subprocess.run(['docker','image','inspect',reference],text=True,capture_output=True)
-        if inspected.returncode:raise RuntimeError('Original runtime image is unavailable')
-        item=json.loads(inspected.stdout)[0]
-        labels = item['Config'].get('Labels') or {}
-        if item['Id'] != source[service + 'ImageId']:
-            if archive_metadata is not None and item['Id']==config_digest(archive_metadata,source[service+'ImageId']):
-                continue  # Cryptographically verified OCI index -> manifest -> config.
-            archive = backup / ('rollback-' + service + '.tar.gz')
-            expected = source.get('rollbackArchiveSha256', {}).get(service)
-            if (not expected or labels.get('assay.upgrade.source-image-id') != source[service + 'ImageId'] or
-                    labels.get('assay.upgrade.archive-sha256') != expected or
-                    hashlib.sha256(archive.read_bytes()).hexdigest() != expected):
-                raise RuntimeError('Original runtime image provenance or archive checksum does not match')
+    rollback = resolve_rollback_images(backup, source)
     private = ci.state / 'upgrade-private'
     private.mkdir(mode=0o700, exist_ok=True)
     objects = backup / 'objects'
@@ -77,12 +170,11 @@ def rehearse(ci):
             value = compose('exec', '-T', 'postgres', 'psql', '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1',
                             '-U', 'ci', '-d', 'assay_ci', '-c', statement, capture=True)
             return json.loads(value)
-        owner = info['postgres_user']
-        if owner != 'ci':
-            identifier = '"' + owner.replace('"', '""') + '"'
-            compose('exec', '-T', 'postgres', 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'ci', '-d', 'assay_ci', '-c', 'CREATE ROLE ' + identifier + ' NOLOGIN')
         # SQL data stays on stdin and any error output stays in a private file.
         sql = gzip.decompress((backup / 'db.sql.gz').read_bytes()).decode('utf8')
+        for role in referenced_roles(sql, info['postgres_user']):
+            identifier = '"' + role.replace('"', '""') + '"'
+            compose('exec', '-T', 'postgres', 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'ci', '-d', 'assay_ci', '-c', 'CREATE ROLE ' + identifier + ' NOLOGIN')
         try:
             compose('exec', '-T', 'postgres', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'ci', '-d', 'assay_ci', data=sql, capture=True)
         except subprocess.CalledProcessError as error:

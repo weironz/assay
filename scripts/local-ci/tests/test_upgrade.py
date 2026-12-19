@@ -1,8 +1,16 @@
 """Guards that must stop an upgrade before it loses existing data or config."""
 import copy
+import hashlib
 import importlib.util
+import io
+import json
 from pathlib import Path
+import sys
+import tarfile
+import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def module(name):
@@ -14,6 +22,7 @@ def module(name):
 
 db = module('db_fingerprint')
 config = module('deploy_config')
+upgrade = module('upgrade')
 
 
 class Preservation(unittest.TestCase):
@@ -125,6 +134,156 @@ class Configuration(unittest.TestCase):
         after = config.environment_setting(text, 'api', 'ATTACHMENT_DRAFT_CLEANUP_ENABLED', '${ATTACHMENT_DRAFT_CLEANUP_ENABLED:-false}')
         self.assertIn('      ATTACHMENT_DRAFT_CLEANUP_ENABLED: ${ATTACHMENT_DRAFT_CLEANUP_ENABLED:-false}\n', after)
         self.assertIn('      AUTH_SECRET: ${AUTH_SECRET}\n  web:\n    image: web\n', after)
+
+
+class UpgradeRehearsalHelpers(unittest.TestCase):
+    def _write_oci_archive(self, path, images, tamper_config=False):
+        blobs = {}
+        manifests = []
+
+        def add_blob(obj):
+            raw = json.dumps(obj, sort_keys=True).encode('utf-8')
+            digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
+            blobs['blobs/sha256/' + digest[7:]] = raw
+            return digest
+
+        result = {}
+        for name, env_marker in images.items():
+            cfg = add_blob({
+                'os': 'linux',
+                'architecture': 'amd64',
+                'rootfs': {'type': 'layers', 'diff_ids': []},
+                'config': {'Env': ['MARKER=' + env_marker]},
+            })
+            manifest = add_blob({'config': {'digest': cfg}, 'layers': []})
+            index = add_blob({
+                'manifests': [
+                    {'digest': manifest, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                    {'digest': 'sha256:' + 'f' * 64, 'platform': {'os': 'unknown', 'architecture': 'unknown'}},
+                ],
+            })
+            manifests.append({'digest': index})
+            result[name] = {'config': cfg, 'manifest': manifest, 'index': index}
+        blobs['index.json'] = json.dumps({'manifests': manifests}).encode('utf-8')
+        if tamper_config:
+            first_cfg = next(iter(result.values()))['config']
+            blobs['blobs/sha256/' + first_cfg[7:]] = b'{}'
+        with tarfile.open(path, 'w:gz') as archive:
+            for member_name, raw in blobs.items():
+                info = tarfile.TarInfo(member_name)
+                info.size = len(raw)
+                archive.addfile(info, io.BytesIO(raw))
+        return result
+
+    def test_referenced_roles_collects_grant_and_owner_roles_outside_copy_data(self):
+        sql = """
+ALTER TABLE public.tickets OWNER TO assay;
+COPY public.ticket_messages (id, content) FROM stdin;
+1\tGRANT SELECT ON TABLE public.tickets TO injected_from_copy;
+2\tALTER TABLE public.tickets OWNER TO injected_owner;
+\\.
+GRANT USAGE ON SCHEMA public TO assay_databasus_backup;
+GRANT SELECT ON TABLE public.tickets TO assay_databasus_backup, "Read-Only""Audit" WITH GRANT OPTION;
+GRANT SELECT ON TABLE public.users TO GROUP legacy_reader GRANTED BY assay;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON TABLE public.users FROM pg_read_all_data, ci, temp_auditor;
+ALTER DEFAULT PRIVILEGES FOR ROLE extra_owner IN SCHEMA public GRANT SELECT ON TABLES TO default_reader;
+"""
+        roles = upgrade.referenced_roles(sql, 'assay')
+        self.assertEqual(
+            roles,
+            ['assay', 'Read-Only"Audit', 'assay_databasus_backup', 'default_reader', 'extra_owner', 'legacy_reader', 'temp_auditor'],
+        )
+
+    def test_resolve_rollback_images_accepts_containerd_local_vs_classic_prod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp)
+            digests = self._write_oci_archive(backup / 'source-images.tar.gz', {'api': 'api-1.3.17', 'web': 'web-1.3.17'})
+            source = {
+                'apiImageId': digests['api']['config'],
+                'webImageId': digests['web']['config'],
+                'rollbackImages': {
+                    'api': 'willdockerhub/assay-api:1.3.17',
+                    'web': digests['web']['config'],
+                },
+            }
+            local_store = {
+                'willdockerhub/assay-api:1.3.17': {'Id': digests['api']['manifest'], 'Config': {'Labels': {}}},
+                digests['web']['index']: {'Id': digests['web']['index'], 'Config': {'Labels': {}}},
+            }
+            resolved = upgrade.resolve_rollback_images(backup, source, inspect_image=local_store.get)
+            self.assertEqual(resolved['api'], 'willdockerhub/assay-api:1.3.17')
+            self.assertEqual(resolved['web'], digests['web']['index'])
+
+    def test_resolve_rollback_images_accepts_classic_local_vs_containerd_prod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp)
+            digests = self._write_oci_archive(backup / 'source-images.tar.gz', {'api': 'api-1.3.17', 'web': 'web-1.3.17'})
+            source = {
+                'apiImageId': digests['api']['index'],
+                'webImageId': digests['web']['index'],
+                'rollbackImages': {
+                    'api': digests['api']['index'],
+                    'web': digests['web']['index'],
+                },
+            }
+            local_store = {
+                digests['api']['config']: {'Id': digests['api']['config'], 'Config': {'Labels': {}}},
+                digests['web']['config']: {'Id': digests['web']['config'], 'Config': {'Labels': {}}},
+            }
+            resolved = upgrade.resolve_rollback_images(backup, source, inspect_image=local_store.get)
+            self.assertEqual(resolved['api'], digests['api']['config'])
+            self.assertEqual(resolved['web'], digests['web']['config'])
+
+    def test_resolve_rollback_images_rejects_tampered_or_mismatched_oci_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp)
+            digests = self._write_oci_archive(backup / 'source-images.tar.gz', {'api': 'api', 'web': 'web'})
+            source = {
+                'apiImageId': digests['api']['config'],
+                'webImageId': digests['web']['config'],
+                'rollbackImages': {'api': 'tag-api', 'web': 'tag-web'},
+            }
+            bad_store = {
+                'tag-api': {'Id': 'sha256:' + '0' * 64, 'Config': {'Labels': {}}},
+                'tag-web': {'Id': digests['web']['manifest'], 'Config': {'Labels': {}}},
+            }
+            with self.assertRaisesRegex(RuntimeError, 'provenance or archive checksum'):
+                upgrade.resolve_rollback_images(backup, source, inspect_image=bad_store.get)
+
+            self._write_oci_archive(backup / 'source-images.tar.gz', {'api': 'api', 'web': 'web'}, tamper_config=True)
+            with self.assertRaisesRegex(RuntimeError, 'checksum'):
+                upgrade.resolve_rollback_images(backup, source, inspect_image=bad_store.get)
+
+    def test_resolve_rollback_images_keeps_labeled_rootfs_archive_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp)
+            api_archive = backup / 'rollback-api.tar.gz'
+            web_archive = backup / 'rollback-web.tar.gz'
+            api_archive.write_bytes(b'api-rootfs')
+            web_archive.write_bytes(b'web-rootfs')
+            api_sha = hashlib.sha256(b'api-rootfs').hexdigest()
+            web_sha = hashlib.sha256(b'web-rootfs').hexdigest()
+            api_src = 'sha256:' + 'a' * 64
+            web_src = 'sha256:' + 'b' * 64
+            source = {
+                'apiImageId': api_src,
+                'webImageId': web_src,
+                'rollbackImages': {'api': 'local/rollback-api:1.3.17', 'web': 'local/rollback-web:1.3.17'},
+                'rollbackArchiveSha256': {'api': api_sha, 'web': web_sha},
+            }
+            local_store = {
+                'local/rollback-api:1.3.17': {
+                    'Id': 'sha256:' + '1' * 64,
+                    'Config': {'Labels': {'assay.upgrade.source-image-id': api_src, 'assay.upgrade.archive-sha256': api_sha}},
+                },
+                'local/rollback-web:1.3.17': {
+                    'Id': 'sha256:' + '2' * 64,
+                    'Config': {'Labels': {'assay.upgrade.source-image-id': web_src, 'assay.upgrade.archive-sha256': web_sha}},
+                },
+            }
+            resolved = upgrade.resolve_rollback_images(backup, source, inspect_image=local_store.get)
+            self.assertEqual(resolved, source['rollbackImages'])
 
 
 if __name__ == '__main__':
