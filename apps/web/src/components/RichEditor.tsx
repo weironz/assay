@@ -4,9 +4,14 @@ import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableHeader from '@tiptap/extension-table-header';
+import TableCell from '@tiptap/extension-table-cell';
 import { CodeBlockTail, CODE_BLOCK_OPTIONS, InstantCodeBlock, codeBlockShortcutFromLine } from '../lib/editor-code-block';
 import { ListBackspace, MarkdownShortcuts } from '../lib/editor-markdown';
 import { MarkdownLink } from '../lib/editor-markdown-link';
+import { markdownToEditorHtml, shouldParsePastedMarkdown } from '../lib/editor-markdown-paste';
 
 interface Props {
   onChange: (html: string) => void;
@@ -100,6 +105,10 @@ export default function RichEditor({
       CodeBlockTail,
       ListBackspace,
       Image,
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
       MarkdownLink.configure({ openOnClick: false }),
       // 占位符必须由扩展渲染：它负责给空段落加 is-editor-empty 和
       // data-placeholder，CSS 的 attr(data-placeholder) 才取得到值。
@@ -133,12 +142,24 @@ export default function RichEditor({
         view.dispatch(tr);
         return true;
       },
-      // 粘贴截图/图片 → 自动上传插入
-      handlePaste: (_v, event) => {
+      // 粘贴截图/图片 → 自动上传插入；粘贴纯文本 Markdown → 解析为富文本插入
+      handlePaste: (view, event) => {
         const imgs = imagesFrom(event.clipboardData?.files);
         if (imgs.length && uploadRef.current) {
           imgs.forEach((f) => uploadAndInsert(f));
           return true;
+        }
+        if (view.state.selection.$from.parent.type.name === 'codeBlock') {
+          return false;
+        }
+        const plain = event.clipboardData?.getData('text/plain') ?? '';
+        const html = event.clipboardData?.getData('text/html') ?? '';
+        if (shouldParsePastedMarkdown(plain, html)) {
+          const rendered = markdownToEditorHtml(plain);
+          if (rendered && editorRef.current) {
+            editorRef.current.chain().focus().insertContent(rendered).run();
+            return true;
+          }
         }
         return false;
       },

@@ -11,10 +11,13 @@ export function cleanHtml(dirty: string): string {
       'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del',
       'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote',
       'code', 'pre', 'a', 'img', 'hr',
+      'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
     ],
     allowedAttributes: {
       a: ['href', 'target', 'rel'],
       img: ['src', 'alt', 'title'],
+      th: ['colspan', 'rowspan'],
+      td: ['colspan', 'rowspan'],
     },
     allowedClasses: { code: [/^language-[a-z][a-z0-9_+#-]{0,31}$/i] },
     allowedSchemes: ['http', 'https', 'mailto'],
