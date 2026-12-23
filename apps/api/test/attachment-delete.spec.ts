@@ -58,3 +58,31 @@ test('a concurrent change stops deletion before enqueuing', async () => {
   await assert.rejects(service.remove(user, 'att1'), { status: 400 });
   assert.deepEqual(events, []);
 });
+
+test('list exposes uploaderId so the UI only shows delete for the uploader', async () => {
+  const db: any = {
+    ticket: {
+      findUnique: async () => ({ requesterId: 'u1', assigneeId: null, participants: [] }),
+    },
+    ticketAttachment: {
+      findMany: async () => [
+        {
+          id: 'att1',
+          fileName: 'report.pdf',
+          fileSize: 2048,
+          mime: 'application/pdf',
+          ticketId: 't1',
+          messageId: null,
+          uploaderId: 'u1',
+          message: null,
+        },
+      ],
+    },
+  };
+  const service = new AttachmentsService(db, {} as any);
+  const user: any = { id: 'u1', roles: ['requester'], permissions: ['ticket:read', 'ticket:comment'] };
+  const items = await service.list(user, 't1');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].uploaderId, 'u1');
+  assert.equal(items[0].url, '/attachments/att1/download');
+});

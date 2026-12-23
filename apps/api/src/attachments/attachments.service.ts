@@ -438,6 +438,7 @@ export class AttachmentsService {
     mime: string;
     ticketId: string | null;
     messageId: string | null;
+    uploaderId?: string;
   }) {
     return {
       id: r.id,
@@ -446,6 +447,7 @@ export class AttachmentsService {
       mime: r.mime,
       ticketId: r.ticketId,
       messageId: r.messageId,
+      uploaderId: r.uploaderId,
       // 走后端代理下载（endpoint 无关，附带会话鉴权）
       url: `/attachments/${r.id}/download`,
     };

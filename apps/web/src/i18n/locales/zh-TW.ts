@@ -461,6 +461,9 @@ const zhTW: Resource = {
     attachments: '附件',
     addAttachment: '+ 上傳',
     noAttachments: '目前沒有附件',
+    confirmDeleteAttachment: '確定刪除附件「{{name}}」？刪除後將無法復原。',
+    errDeleteAttachment: '刪除附件失敗，請稍後重試',
+    errUploadAttachment: '上傳附件失敗，請稍後重試',
     history: '操作紀錄（{{n}}）',
   },
 

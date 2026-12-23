@@ -472,6 +472,9 @@ const en = {
     attachments: 'Attachments',
     addAttachment: '+ Upload',
     noAttachments: 'No attachments',
+    confirmDeleteAttachment: 'Delete attachment "{{name}}"? This action cannot be undone.',
+    errDeleteAttachment: 'Failed to delete attachment. Please try again.',
+    errUploadAttachment: 'Failed to upload attachment. Please try again.',
     history: 'Activity ({{n}})',
   },
 

@@ -461,6 +461,9 @@ const th: Resource = {
     attachments: 'ไฟล์แนบ',
     addAttachment: '+ อัปโหลด',
     noAttachments: 'ไม่มีไฟล์แนบ',
+    confirmDeleteAttachment: 'ยืนยันลบไฟล์แนบ "{{name}}" หรือไม่? การลบนี้ไม่สามารถย้อนกลับได้',
+    errDeleteAttachment: 'ลบไฟล์แนบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+    errUploadAttachment: 'อัปโหลดไฟล์แนบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
     history: 'ประวัติการดำเนินการ ({{n}})',
   },
 

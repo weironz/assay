@@ -8,6 +8,7 @@ import {
   useCategories,
   useDatacenters,
   uploadDraft,
+  deleteAttachment,
   attachmentUrl,
   Attachment,
 } from '../features/tickets/api';
@@ -65,6 +66,7 @@ export default function NewTicketPage() {
   // 否则粘 6 张截图就把「最多 5 个附件」占满了
   const [inlineDrafts, setInlineDrafts] = useState<Attachment[]>([]);
   const [drafts, setDrafts] = useState<Attachment[]>([]);
+  const [removingDraftId, setRemovingDraftId] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -108,6 +110,24 @@ export default function NewTicketPage() {
       } catch {
         setFileError(t('ticketNew.errFile.upload', { name: f.name }));
       }
+    }
+  };
+
+  const removeDraft = async (a: Attachment) => {
+    setFileError(null);
+    setRemovingDraftId(a.id);
+    try {
+      await deleteAttachment(a.id);
+      setDrafts((d) => d.filter((x) => x.id !== a.id));
+    } catch (err) {
+      const code = (err as { response?: { status?: number } })?.response?.status;
+      if (code === 404) {
+        setDrafts((d) => d.filter((x) => x.id !== a.id));
+      } else {
+        setFileError(t('ticketDetail.errDeleteAttachment'));
+      }
+    } finally {
+      setRemovingDraftId((cur) => (cur === a.id ? null : cur));
     }
   };
 
@@ -231,8 +251,9 @@ export default function NewTicketPage() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setDrafts((d) => d.filter((x) => x.id !== a.id))}
-                    className="text-red-500 hover:underline"
+                    disabled={removingDraftId === a.id}
+                    onClick={() => void removeDraft(a)}
+                    className="text-red-500 hover:underline disabled:opacity-50"
                   >
                     {t('common.remove')}
                   </button>

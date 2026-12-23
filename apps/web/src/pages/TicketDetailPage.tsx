@@ -14,6 +14,7 @@ import {
   useAddParticipant,
   useRemoveParticipant,
   useParticipantCandidates,
+  useDeleteAttachment,
   uploadAttachment,
   attachmentUrl,
   Attachment,
@@ -26,7 +27,7 @@ import {
   priorityLabel,
   historyActionLabel,
 } from '../lib/ticket-meta';
-import { ACCEPT_ATTR } from '../lib/attachments';
+import { ACCEPT_ATTR, canDeleteAttachment } from '../lib/attachments';
 import { positionLabel, timePhrase } from '../lib/contact';
 import { renderHtml } from '../lib/sanitize';
 import { useAuth } from '../stores/auth';
@@ -60,6 +61,7 @@ export default function TicketDetailPage() {
   const updateMessage = useUpdateMessage();
   const addParticipant = useAddParticipant();
   const removeParticipant = useRemoveParticipant();
+  const deleteAttachmentMut = useDeleteAttachment();
   const canManageParticipants =
     !!user?.roles.includes('admin') ||
     !!user?.roles.includes('supervisor') ||
@@ -85,6 +87,8 @@ export default function TicketDetailPage() {
   const [attributesOpen, setAttributesOpen] = useState(false);
   const [attributesSaved, setAttributesSaved] = useState(false);
   const [preview, setPreview] = useState<{ images: PreviewImage[]; index: number } | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const status = (error as { response?: { status: number } } | null)?.response?.status;
@@ -161,10 +165,36 @@ export default function TicketDetailPage() {
     );
   };
 
+  const apiErrorText = (err: unknown): string | null => {
+    const raw = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message;
+    if (Array.isArray(raw)) return raw.filter(Boolean).join('；') || null;
+    return typeof raw === 'string' && raw.trim() ? raw : null;
+  };
+
   const uploadFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    for (const f of Array.from(files)) await uploadAttachment(id, f);
-    qc.invalidateQueries({ queryKey: ['attachments', id] });
+    setAttachmentError(null);
+    try {
+      for (const f of Array.from(files)) await uploadAttachment(id, f);
+    } catch (err) {
+      setAttachmentError(apiErrorText(err) ?? t('ticketDetail.errUploadAttachment'));
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+      qc.invalidateQueries({ queryKey: ['attachments', id] });
+    }
+  };
+
+  const removeAttachment = async (a: Attachment) => {
+    if (!window.confirm(t('ticketDetail.confirmDeleteAttachment', { name: a.fileName }))) return;
+    setAttachmentError(null);
+    setDeletingAttachmentId(a.id);
+    try {
+      await deleteAttachmentMut.mutateAsync({ ticketId: id, attachmentId: a.id });
+    } catch (err) {
+      setAttachmentError(apiErrorText(err) ?? t('ticketDetail.errDeleteAttachment'));
+    } finally {
+      setDeletingAttachmentId((cur) => (cur === a.id ? null : cur));
+    }
   };
 
   return (
@@ -700,21 +730,39 @@ export default function TicketDetailPage() {
                 </>
               )}
             </div>
+            {attachmentError && (
+              <p role="alert" className="text-xs text-red-500">
+                {attachmentError}
+              </p>
+            )}
             {attachments?.length ? (
               <ul className="space-y-1">
                 {attachments.map((a: Attachment) => (
-                  <li key={a.id} className="text-xs">
-                    <a
-                      href={attachmentUrl(a)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-brand-700 hover:underline break-all"
-                    >
-                      {a.fileName}
-                    </a>
-                    <span className="text-gray-400 ml-1">
-                      ({Math.ceil(a.fileSize / 1024)} KB)
-                    </span>
+                  <li key={a.id} className="flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <a
+                        href={attachmentUrl(a)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-brand-700 hover:underline break-all"
+                      >
+                        {a.fileName}
+                      </a>
+                      <span className="text-gray-400 ml-1">
+                        ({Math.ceil(a.fileSize / 1024)} KB)
+                      </span>
+                    </div>
+                    {canDeleteAttachment(user, a, canReply) && (
+                      <button
+                        type="button"
+                        disabled={deletingAttachmentId === a.id}
+                        aria-label={`${t('common.delete')} ${a.fileName}`}
+                        onClick={() => void removeAttachment(a)}
+                        className="shrink-0 text-red-500 hover:underline disabled:opacity-50"
+                      >
+                        {t('common.delete')}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

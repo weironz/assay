@@ -12,6 +12,7 @@ export interface Attachment {
   fileName: string;
   fileSize: number;
   mime: string;
+  uploaderId?: string;
   url: string; // 相对路径 /attachments/:id/download
 }
 
@@ -49,6 +50,24 @@ export async function uploadDraft(
   fd.append('file', file);
   const { data } = await api.post(`/uploads?kind=${kind}`, fd);
   return data as Attachment;
+}
+
+/** 删除本人上传的附件（草稿或工单附件，服务端二次校验归属与正文引用） */
+export async function deleteAttachment(id: string): Promise<{ ok: true }> {
+  const { data } = await api.delete(`/attachments/${id}`);
+  return data as { ok: true };
+}
+
+export function useDeleteAttachment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ attachmentId }: { ticketId: string; attachmentId: string }) =>
+      deleteAttachment(attachmentId),
+    onSuccess: (_data, { ticketId }) => {
+      qc.invalidateQueries({ queryKey: ['attachments', ticketId] });
+      qc.invalidateQueries({ queryKey: ['history', ticketId] });
+    },
+  });
 }
 
 // —— 逻辑层：数据请求 hooks（界面组件只调用，不含 fetch 细节）——

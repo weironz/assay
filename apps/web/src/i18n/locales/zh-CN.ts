@@ -461,6 +461,9 @@ const zhCN: Resource = {
     attachments: '附件',
     addAttachment: '+ 上传',
     noAttachments: '暂无附件',
+    confirmDeleteAttachment: '确定删除附件“{{name}}”？删除后将无法恢复。',
+    errDeleteAttachment: '删除附件失败，请稍后重试',
+    errUploadAttachment: '上传附件失败，请稍后重试',
     history: '操作历史（{{n}}）',
   },
 

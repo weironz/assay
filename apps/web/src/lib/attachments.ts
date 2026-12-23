@@ -64,3 +64,15 @@ export function screenFiles(
   }
   return { accepted, rejected };
 }
+
+/**
+ * 与后端 DELETE /attachments/:id 保持一致：仅允许有该工单回复/上传权限且为
+ * 上传者本人的用户删除附件（正文仍引用时由后端拦截并返回提示）。
+ */
+export function canDeleteAttachment(
+  user: { id: string } | null | undefined,
+  attachment: { uploaderId?: string },
+  canReply: boolean,
+): boolean {
+  return canReply && !!user?.id && attachment.uploaderId === user.id;
+}
