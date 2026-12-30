@@ -15,6 +15,14 @@ export const accessEn = {
     listHint: 'Manage platform accounts and their assigned roles.', searchUsers: 'Search name, email or role', userCount: '{{count}} of {{total}} users',
     usersFailed: 'Could not load users. Please retry.', noUsers: 'No matching users.',
   },
+  modules: {
+    all: 'All modules',
+    tickets: 'Tickets',
+    spares: 'Spare parts & inventory',
+    assets: 'Assets & operations',
+    files: 'Files & directory',
+    platform: 'Platform administration',
+  },
   roles: {
     requester: 'Requester', handler: 'Handler', supervisor: 'Supervisor', ticket_viewer_all: 'Ticket observer (global read-only)',
     asset_manager: 'Asset manager', inventory_viewer: 'Spare parts observer', inventory_operator: 'Spare parts operator', inventory_manager: 'Inventory manager', cop_viewer: 'Operations observer',
@@ -47,6 +55,14 @@ export const accessCn: Copy = {
     listHint: '管理平台账号及其岗位角色。', searchUsers: '搜索姓名、邮箱或角色', userCount: '显示 {{count}} / {{total}} 位用户',
     usersFailed: '用户加载失败，请重试。', noUsers: '没有匹配的用户。',
   },
+  modules: {
+    all: '全部模块',
+    tickets: '工单系统',
+    spares: '备品备件与库存',
+    assets: '资产与运营',
+    files: '文件与目录共享',
+    platform: '平台管理',
+  },
   roles: { requester: '提单人', handler: '处理人', supervisor: '主管', ticket_viewer_all: '工单观察员（全局只读）', asset_manager: '资产管理员', inventory_viewer: '备件观察员', inventory_operator: '备件领用与运维', inventory_manager: '仓库管理员', cop_viewer: '运营平台观察员', samba_manager: '公司账号与文件共享管理员', admin: '管理员' },
   summaries: {
     requester: '创建工单，跟进和回复自己提交的问题。', handler: '在可访问范围内处理、回复和更新工单。', supervisor: '查看全部工单、指派处理人并查看统计。',
@@ -71,6 +87,14 @@ export const accessTw: Copy = {
     listHint: '管理平台帳號與其職務角色。', searchUsers: '搜尋姓名、電子郵件或角色', userCount: '顯示 {{count}} / {{total}} 位使用者',
     usersFailed: '使用者載入失敗，請重試。', noUsers: '沒有符合的使用者。',
   },
+  modules: {
+    all: '全部模組',
+    tickets: '工單系統',
+    spares: '備品備件與庫存',
+    assets: '資產與營運',
+    files: '檔案與目錄共用',
+    platform: '平台管理',
+  },
   roles: { requester: '提單人', handler: '處理人', supervisor: '主管', ticket_viewer_all: '工單觀察員（全域唯讀）', asset_manager: '資產管理員', inventory_viewer: '備件觀察員', inventory_operator: '備件領用與維運', inventory_manager: '倉庫管理員', cop_viewer: '營運平台觀察員', samba_manager: '公司帳號與檔案共用管理員', admin: '管理員' },
   summaries: {
     requester: '建立工單，追蹤與回覆自己提交的問題。', handler: '在可存取範圍內處理、回覆與更新工單。', supervisor: '檢視全部工單、指派處理人並檢視統計。',
@@ -94,6 +118,14 @@ export const accessTh: Copy = {
     next: 'ถัดไป', back: 'ย้อนกลับ', nameHint: 'ชื่อต้องมีอย่างน้อย 2 ตัวอักษร', emailHint: 'กรอกอีเมลที่ถูกต้อง', passwordHint: 'รหัสผ่านอย่างน้อย 6 ตัวอักษร แจ้งผู้ใช้ผ่านช่องทางที่ปลอดภัย',
     listHint: 'จัดการบัญชีแพลตฟอร์มและบทบาทของผู้ใช้', searchUsers: 'ค้นหาชื่อ อีเมล หรือบทบาท', userCount: 'แสดง {{count}} จาก {{total}} ผู้ใช้',
     usersFailed: 'โหลดผู้ใช้ไม่สำเร็จ โปรดลองอีกครั้ง', noUsers: 'ไม่พบผู้ใช้ที่ตรงกัน',
+  },
+  modules: {
+    all: 'ทุกโมดูล',
+    tickets: 'ระบบทิกเก็ต',
+    spares: 'อะไหล่และคลังสินค้า',
+    assets: 'สินทรัพย์และการดำเนินงาน',
+    files: 'ไฟล์และไดเรกทอรี',
+    platform: 'จัดการแพลตฟอร์ม',
   },
   roles: { requester: 'ผู้แจ้ง', handler: 'ผู้ดำเนินการ', supervisor: 'หัวหน้างาน', ticket_viewer_all: 'ผู้สังเกตการณ์ทิกเก็ต (อ่านทั้งหมด)', asset_manager: 'ผู้ดูแลสินทรัพย์', inventory_viewer: 'ผู้สังเกตการณ์อะไหล่', inventory_operator: 'ผู้เบิกและจัดการอะไหล่หน้างาน', inventory_manager: 'ผู้ดูแลคลัง', cop_viewer: 'ผู้สังเกตการณ์แพลตฟอร์ม', samba_manager: 'ผู้ดูแลบัญชีบริษัทและไฟล์ที่แชร์', admin: 'ผู้ดูแลระบบ' },
   summaries: {

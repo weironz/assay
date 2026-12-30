@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { filterRoles, toggleRoleSelection, type AssignableRole } from '../src/features/access/role-selection';
+import {
+  filterRoles,
+  groupPermissionsByModule,
+  groupRolesByModule,
+  toggleRoleSelection,
+  type AssignableRole,
+} from '../src/features/access/role-selection';
 import { accessEn, accessCn, accessTw, accessTh } from '../src/features/access/strings';
 
 const roles: AssignableRole[] = [
@@ -39,8 +45,36 @@ test('large role catalogs are searchable without losing offscreen selection', ()
 test('every language provides the same role labels, summaries and controls', () => {
   for (const copy of [accessCn, accessTw, accessTh]) {
     expect(Object.keys(copy).sort()).toEqual(Object.keys(accessEn).sort());
+    expect(Object.keys(copy.modules).sort()).toEqual(Object.keys(accessEn.modules).sort());
     expect(Object.keys(copy.roles).sort()).toEqual(Object.keys(accessEn.roles).sort());
     expect(Object.keys(copy.summaries).sort()).toEqual(Object.keys(accessEn.summaries).sort());
     expect(Object.keys(copy.create).sort()).toEqual(Object.keys(accessEn.create).sort());
   }
+});
+
+test('roles and permissions group cleanly by business module and support module filtering', () => {
+  const sample: AssignableRole[] = [
+    { id: '1', name: 'requester', description: '提单人', permissions: ['ticket:create'] },
+    { id: '2', name: 'inventory_viewer', description: '备件观察员', permissions: ['inventory:read'] },
+    { id: '3', name: 'inventory_operator', description: '备件领用与运维', permissions: ['inventory:read', 'inventory:operate', 'asset:read', 'ticket:read'] },
+    { id: '4', name: 'asset_manager', description: '资产管理员', permissions: ['asset:read', 'asset:manage'] },
+    { id: '5', name: 'admin', description: '管理员', permissions: ['user:manage', 'inventory:manage'] },
+  ];
+  const groups = groupRolesByModule(sample);
+  expect(groups.map((g) => [g.module, g.roles.map((r) => r.name)])).toEqual([
+    ['tickets', ['requester']],
+    ['spares', ['inventory_viewer', 'inventory_operator']],
+    ['assets', ['asset_manager']],
+    ['platform', ['admin']],
+  ]);
+  expect(filterRoles(sample, '', [], false, (r) => r.name, 'spares').map((r) => r.name)).toEqual([
+    'inventory_viewer',
+    'inventory_operator',
+  ]);
+  expect(groupPermissionsByModule(['inventory:read', 'inventory:operate', 'asset:read', 'ticket:read', 'platform:directory'])).toEqual([
+    { module: 'tickets', codes: ['ticket:read'] },
+    { module: 'spares', codes: ['inventory:read', 'inventory:operate'] },
+    { module: 'assets', codes: ['asset:read'] },
+    { module: 'platform', codes: ['platform:directory'] },
+  ]);
 });
