@@ -60,18 +60,19 @@ if (!isolated) {
   });
   const rejected = (code) => (error) => error.getStatus?.() === code;
   async function fixture(stock = 0) {
-    const part = await inventory.savePart(auth(actor), {
-      sku: 'TEST-' + randomUUID(),
-      name: 'Fixture part',
-      unit: 'pcs',
-      minimumStock: 2,
-    });
-    parts.push(part.id);
     const w = await inventory.saveWarehouse(auth(actor), {
       code: 'TEST-' + randomUUID(),
       name: 'Fixture warehouse',
     });
     warehouses.push(w.id);
+    const part = await inventory.savePart(auth(actor), {
+      sku: 'TEST-' + randomUUID(),
+      name: 'Fixture part',
+      warehouseId: w.id,
+      unit: 'pcs',
+      minimumStock: 2,
+    });
+    parts.push(part.id);
     if (stock) await post(part, w, 'RECEIVE', stock);
     return { part, w };
   }

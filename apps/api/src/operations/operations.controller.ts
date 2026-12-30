@@ -17,7 +17,11 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { createAttachmentUploadOptions } from '../attachments/limits';
-import { CurrentUser, RequirePermissions } from '../auth/decorators';
+import {
+  CurrentUser,
+  RequireAnyPermission,
+  RequirePermissions,
+} from '../auth/decorators';
 import { AuthUser } from '../auth/auth.types';
 import { AssetsService } from './assets.service';
 import { InventoryService } from './inventory.service';
@@ -226,7 +230,7 @@ export class OperationsController {
     return this.inventory.units(u, q);
   }
   @Post('spare-part-units/faulty')
-  @RequirePermissions('inventory:operate')
+  @RequireAnyPermission('inventory:operate', 'inventory:manage')
   registerFaultyUnit(
     @CurrentUser() u: AuthUser,
     @Body() d: RegisterFaultyUnitInput,
@@ -234,7 +238,7 @@ export class OperationsController {
     return this.inventory.registerFaultyUnit(u, d);
   }
   @Patch('spare-part-units/:id/rma')
-  @RequirePermissions('inventory:operate')
+  @RequireAnyPermission('inventory:operate', 'inventory:manage')
   rmaUnit(
     @CurrentUser() u: AuthUser,
     @Param('id') id: string,
@@ -286,7 +290,7 @@ export class OperationsController {
     downloadCSV(r, 'inventory.csv', await this.inventory.export(u, q));
   }
   @Post('inventory/operations')
-  @RequirePermissions('inventory:operate')
+  @RequireAnyPermission('inventory:operate', 'inventory:manage')
   postInventory(@CurrentUser() u: AuthUser, @Body() d: InventoryInput) {
     return this.inventory.post(u, d);
   }

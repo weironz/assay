@@ -580,13 +580,14 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     );
   });
 
-  it('备件三档角色权限基线正确，且一线运维不可执行入库/调拨/盘点/冲销', async () => {
+  it('备件三档角色权限基线正确（且保持既有角色回退兼容），一线运维不可执行入库/调拨/盘点/冲销', async () => {
     assert.deepEqual(SYSTEM_ROLE_PERMISSIONS.inventory_viewer, ['inventory:read']);
     assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_operator.includes('inventory:operate'), true);
     assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_operator.includes('inventory:manage'), false);
-    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_manager.includes('inventory:operate'), true);
     assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_manager.includes('inventory:manage'), true);
-    assert.equal(SYSTEM_ROLE_PERMISSIONS.admin.includes('inventory:operate'), true);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_manager.includes('inventory:operate'), false);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.admin.includes('inventory:manage'), true);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.admin.includes('inventory:operate'), false);
 
     const operatorUser: any = {
       id: 'u-op',

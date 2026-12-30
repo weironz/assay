@@ -68,7 +68,6 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRoleName, string[]> = {
   ],
   inventory_manager: [
     'inventory:read',
-    'inventory:operate',
     'inventory:manage',
     'asset:read',
     'platform:directory',
@@ -78,7 +77,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRoleName, string[]> = {
   samba_manager: ['samba:read', 'samba:manage'],
   admin: [
     'samba:read', 'samba:manage',
-    'asset:read', 'asset:manage', 'inventory:read', 'inventory:operate', 'inventory:manage', 'organization:manage', 'platform:directory',
+    'asset:read', 'asset:manage', 'inventory:read', 'inventory:manage', 'organization:manage', 'platform:directory',
     'ticket:create',
     'ticket:read',
     'ticket:read:all',

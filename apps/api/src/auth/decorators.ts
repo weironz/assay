@@ -14,6 +14,11 @@ export const PERMISSIONS_KEY = 'permissions';
 export const RequirePermissions = (...perms: string[]) =>
   SetMetadata(PERMISSIONS_KEY, perms);
 
+/** 声明访问该接口只需满足任一权限码即可放行 */
+export const ANY_PERMISSIONS_KEY = 'anyPermissions';
+export const RequireAnyPermission = (...perms: string[]) =>
+  SetMetadata(ANY_PERMISSIONS_KEY, perms);
+
 /** 取当前登录用户 */
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthUser | undefined => {
