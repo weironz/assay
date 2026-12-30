@@ -548,7 +548,6 @@ export class InventoryService {
         resolvedTrackingMode = categoryTracking.get(r.category.toLowerCase())!;
       } else {
         resolvedTrackingMode = 'BULK';
-        warnings.push('未指定追踪模式，将按默认“按数量管理”导入');
       }
 
       if (!existing && !r.sku) {

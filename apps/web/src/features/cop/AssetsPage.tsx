@@ -15,6 +15,7 @@ import {
 } from './api';
 import {
   Activity,
+  ComboboxInput,
   Files,
   Field,
   Failure,
@@ -259,24 +260,17 @@ export default function AssetsPage() {
             </option>
           ))}
         </select>
-        <input
-          className={input + ' max-w-36'}
-          list="asset-filter-models"
-          aria-label={t('cop.model')}
+        <ComboboxInput
+          className="w-40"
+          ariaLabel={t('cop.model')}
           placeholder={t('cop.model')}
           value={model}
-          onChange={(e) => {
-            setModel(e.target.value);
+          options={dictionaryOptions(options.data?.dictionaries?.models)}
+          onChange={(v) => {
+            setModel(v);
             setPage(1);
           }}
         />
-        <datalist id="asset-filter-models">
-          {options.data?.dictionaries?.models.map((m) => (
-            <option key={m.id} value={m.value}>
-              {m.label || m.value}
-            </option>
-          ))}
-        </datalist>
         <select
           className={input + ' max-w-40'}
           aria-label={t('cop.status')}

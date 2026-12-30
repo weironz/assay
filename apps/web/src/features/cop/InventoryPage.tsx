@@ -418,7 +418,7 @@ export default function InventoryPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr>
-                  {['warehouse', 'sku', 'name', 'trackingMode', 'quantity', 'unit'].map(
+                  {['warehouse', 'sku', 'name', 'quantity', 'unit'].map(
                     (k) => (
                       <th className="pb-3 pr-4 text-gray-500" key={k}>
                         {t('cop.' + k)}
@@ -443,9 +443,6 @@ export default function InventoryPage() {
                       </Link>
                     </td>
                     <td className="pr-4">{b.sparePart.name}</td>
-                    <td className="pr-4">
-                      <Status value={b.sparePart.trackingMode || 'BULK'} />
-                    </td>
                     <td className="pr-4 tabular-nums">{b.quantity}</td>
                     <td>{b.sparePart.unit}</td>
                   </tr>

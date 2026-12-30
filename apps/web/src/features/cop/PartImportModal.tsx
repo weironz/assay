@@ -11,7 +11,7 @@ import {
   mapPartImportRows,
   readPartImportFile,
 } from './part-import';
-import { Failure, Status, button, input, secondary } from './ui';
+import { Failure, button, input, secondary } from './ui';
 
 type Preview = {
   fingerprint: string;
@@ -264,7 +264,6 @@ export default function PartImportModal({
                     <th className="pb-3 pr-4">{t('cop.sku')}</th>
                     <th className="pb-3 pr-4">{t('cop.bomPartNumber')}</th>
                     <th className="pb-3 pr-4">{t('cop.partNumber')}</th>
-                    <th className="pb-3 pr-4">{t('cop.trackingMode')}</th>
                     <th className="pb-3">{t('cop.warnings')}</th>
                   </tr>
                 </thead>
@@ -297,9 +296,6 @@ export default function PartImportModal({
                       </td>
                       <td className="pr-4 font-mono text-xs">
                         {item.partNumber || '—'}
-                      </td>
-                      <td className="pr-4">
-                        <Status value={item.trackingMode} />
                       </td>
                       <td>
                         <span

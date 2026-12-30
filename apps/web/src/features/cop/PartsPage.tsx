@@ -19,6 +19,7 @@ import PartImportModal from './PartImportModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
 import {
   Activity,
+  ComboboxInput,
   Field,
   Files,
   Failure,
@@ -62,15 +63,6 @@ function usePartFields(options?: Options, editing?: boolean): Field[] {
       key: 'compatibleModels',
       placeholder: 'e.g. B200, B300 / Micas-W6940',
     },
-    {
-      key: 'trackingMode',
-      type: 'select',
-      required: true,
-      options: [
-        { value: 'SERIALIZED', label: t('cop.SERIALIZED') },
-        { value: 'BULK', label: t('cop.BULK') },
-      ],
-    },
     { key: 'unit', required: true },
     { key: 'minimumStock', type: 'number' },
     {
@@ -94,7 +86,6 @@ export default function PartsPage() {
     [category, setCategory] = useState(''),
     [manufacturer, setManufacturer] = useState(''),
     [model, setModel] = useState(''),
-    [trackingMode, setTrackingMode] = useState(''),
     [activeFilter, setActiveFilter] = useState(''),
     [lowStock, setLowStock] = useState(false),
     [page, setPage] = useState(1),
@@ -112,7 +103,6 @@ export default function PartsPage() {
     category: category || undefined,
     manufacturer: manufacturer || undefined,
     model: model || undefined,
-    trackingMode: trackingMode || undefined,
     active: activeFilter || undefined,
     lowStock: lowStock ? 'true' : undefined,
     page,
@@ -129,7 +119,6 @@ export default function PartsPage() {
     setCategory('');
     setManufacturer('');
     setModel('');
-    setTrackingMode('');
     setActiveFilter('');
     setLowStock(false);
     setPage(1);
@@ -140,20 +129,9 @@ export default function PartsPage() {
     category ||
     manufacturer ||
     model ||
-    trackingMode ||
     activeFilter ||
     lowStock
   );
-
-  const suggestTrackingOnCategoryChange = (key: string, value: any) => {
-    if (key !== 'category' || !value) return;
-    const matched = options.data?.dictionaries?.categories.find(
-      (c) => c.value.toLowerCase() === String(value).trim().toLowerCase(),
-    );
-    if (matched?.defaultTrackingMode) {
-      return { trackingMode: matched.defaultTrackingMode };
-    }
-  };
 
   return (
     <>
@@ -231,39 +209,17 @@ export default function PartsPage() {
             </option>
           ))}
         </select>
-        <input
-          className={input + ' max-w-36'}
-          list="part-filter-models"
-          aria-label={t('cop.model')}
+        <ComboboxInput
+          className="w-40"
+          ariaLabel={t('cop.model')}
           placeholder={t('cop.model')}
           value={model}
-          onChange={(e) => {
-            setModel(e.target.value);
+          options={dictionaryOptions(options.data?.dictionaries?.models)}
+          onChange={(v) => {
+            setModel(v);
             setPage(1);
           }}
         />
-        <datalist id="part-filter-models">
-          {options.data?.dictionaries?.models.map((m) => (
-            <option key={m.id} value={m.value}>
-              {m.label || m.value}
-            </option>
-          ))}
-        </datalist>
-        <select
-          className={input + ' max-w-36'}
-          aria-label={t('cop.trackingMode')}
-          value={trackingMode}
-          onChange={(e) => {
-            setTrackingMode(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.trackingMode')}
-          </option>
-          <option value="SERIALIZED">{t('cop.SERIALIZED')}</option>
-          <option value="BULK">{t('cop.BULK')}</option>
-        </select>
         <select
           className={input + ' max-w-32'}
           aria-label={t('cop.status')}
@@ -308,7 +264,6 @@ export default function PartsPage() {
                 'name',
                 'category',
                 'model',
-                'trackingMode',
                 'totalStock',
                 'minimumStock',
                 'status',
@@ -359,9 +314,6 @@ export default function PartsPage() {
                       {p.compatibleModels}
                     </span>
                   )}
-                </td>
-                <td className="pr-4">
-                  <Status value={p.trackingMode || 'BULK'} />
                 </td>
                 <td
                   className={
@@ -433,11 +385,9 @@ export default function PartsPage() {
           fields={createFields}
           initial={{
             active: true,
-            trackingMode: 'SERIALIZED',
             unit: t('cop.defaultUnit'),
             minimumStock: 0,
           }}
-          onFieldChange={suggestTrackingOnCategoryChange}
           onClose={() => setCreating(false)}
           onSave={async (data) => {
             const response = await api.post<Part>('/spare-parts', data);
@@ -553,18 +503,13 @@ export function PartDetailPage() {
                 'bomPartNumber',
                 'partNumber',
                 'compatibleModels',
-                'trackingMode',
                 'unit',
                 'minimumStock',
               ] as const
             ).map((k) => (
               <div key={k}>
                 <dt className="text-xs text-gray-400">{t('cop.' + k)}</dt>
-                <dd className="mt-1 text-sm">
-                  {k === 'trackingMode'
-                    ? t('cop.' + (p[k] || 'BULK'))
-                    : (p[k] ?? '—')}
-                </dd>
+                <dd className="mt-1 text-sm">{p[k] ?? '—'}</dd>
               </div>
             ))}
           </dl>

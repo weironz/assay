@@ -122,6 +122,117 @@ export interface Field {
   placeholder?: string;
   options?: { value: string; label: string }[];
 }
+export function ComboboxInput({
+  value,
+  onChange,
+  options = [],
+  placeholder,
+  ariaLabel,
+  className = '',
+  readOnly,
+  required,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options?: { value: string; label: string }[];
+  placeholder?: string;
+  ariaLabel?: string;
+  className?: string;
+  readOnly?: boolean;
+  required?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const query = value.trim().toLowerCase();
+  const isExactMatch = options.some((o) => o.value.toLowerCase() === query);
+  const filtered =
+    !query || isExactMatch
+      ? options
+      : options.filter(
+          (o) =>
+            o.value.toLowerCase().includes(query) ||
+            o.label.toLowerCase().includes(query),
+        );
+
+  return (
+    <div className={'relative ' + className}>
+      <input
+        className={input + (options.length && !readOnly ? ' pr-8' : '')}
+        type="text"
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        readOnly={readOnly}
+        required={required}
+        maxLength={160}
+        value={value}
+        onFocus={() => {
+          if (!readOnly && options.length) setOpen(true);
+        }}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (!readOnly && options.length) setOpen(true);
+        }}
+      />
+      {options.length > 0 && !readOnly && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="toggle options"
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setOpen((prev) => !prev);
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          ▾
+        </button>
+      )}
+      {open && filtered.length > 0 && (
+        <ul
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-30 mt-1 max-h-52 overflow-y-auto rounded-md border border-gray-200 bg-white py-1 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-900"
+        >
+          {filtered.map((o) => (
+            <li key={o.value}>
+              <button
+                type="button"
+                tabIndex={-1}
+                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-gray-800"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onChange(o.value);
+                  setOpen(false);
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+              >
+                <span className="truncate font-medium">{o.value}</span>
+                {o.label !== o.value && (
+                  <span className="truncate text-xs text-gray-400">
+                    {o.label.replace(o.value + ' — ', '')}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 export function ResourceForm({
   title,
   fields,
@@ -244,26 +355,15 @@ export function ResourceForm({
                   ))}
                 </select>
               ) : f.type === 'combobox' ? (
-                <>
-                  <input
-                    className={input}
-                    type="text"
-                    list={`cop-datalist-${f.key}`}
-                    placeholder={f.placeholder}
-                    readOnly={f.readonly}
-                    required={f.required}
-                    maxLength={160}
-                    value={values[f.key] ?? ''}
-                    onChange={(e) => updateField(f.key, e.target.value)}
-                  />
-                  <datalist id={`cop-datalist-${f.key}`}>
-                    {f.options?.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </datalist>
-                </>
+                <ComboboxInput
+                  value={values[f.key] ?? ''}
+                  onChange={(v) => updateField(f.key, v)}
+                  options={f.options}
+                  placeholder={f.placeholder}
+                  ariaLabel={t('cop.' + (f.label ?? f.key))}
+                  readOnly={f.readonly}
+                  required={f.required}
+                />
               ) : f.type === 'textarea' ? (
                 <textarea
                   className={input}

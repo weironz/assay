@@ -44,12 +44,12 @@ describe('COP P1+P2 备件、字典与 SN RMA 前端约定', () => {
       bomPartNumber: '04G550045011AR',
       partNumber: '935-26287-00A0-000',
       compatibleModels: 'B200',
-      trackingMode: 'SERIALIZED',
       unit: '块',
       minimumStock: 2,
     });
     expect(mapped[0].sku).toBeUndefined();
-    expect(mapped[2].trackingMode).toBe('BULK');
+    expect(mapped[0].trackingMode).toBeUndefined();
+    expect(mapped[2].trackingMode).toBeUndefined();
   });
 
   test('mapPartImportRows 支持英文/中文表头与中文追踪模式标准化', () => {

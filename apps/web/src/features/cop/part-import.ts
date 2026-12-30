@@ -30,7 +30,6 @@ export const PART_TEMPLATE_HEADERS = [
   'BOM物料号',
   '原厂料号(P/N)',
   '适用机型',
-  '追踪模式(SERIALIZED/BULK)',
   '计量单位',
   '最低库存',
   '备件编码(留空自动生成)',
@@ -46,7 +45,6 @@ export const PART_TEMPLATE_SAMPLE_ROWS: (string | number)[][] = [
     '04G550045011AR',
     '935-26287-00A0-000',
     'B200',
-    'SERIALIZED',
     '块',
     2,
     '',
@@ -60,7 +58,6 @@ export const PART_TEMPLATE_SAMPLE_ROWS: (string | number)[][] = [
     '17G021417071AR',
     'MZQL23T8HCLS-00A07',
     'B200, B300',
-    'SERIALIZED',
     '块',
     4,
     '',
@@ -74,11 +71,10 @@ export const PART_TEMPLATE_SAMPLE_ROWS: (string | number)[][] = [
     '13G074339000AR',
     'GFB0812GW-00L7X',
     'B200',
-    'BULK',
     '个',
     10,
     '',
-    '易损耗材按数量管理（示例行，可删除或替换为实际备件）',
+    '机箱系统风扇（示例行，可删除或替换为实际备件）',
   ],
 ];
 
@@ -113,7 +109,7 @@ export async function buildPartImportTemplateWorkbook(
     sheet.addRow(sample);
   }
 
-  const widths = [28, 14, 14, 20, 20, 24, 18, 26, 10, 10, 22, 42];
+  const widths = [28, 14, 14, 20, 20, 24, 18, 10, 10, 22, 42];
   widths.forEach((width, index) => {
     sheet.getColumn(index + 1).width = width;
   });
@@ -127,13 +123,12 @@ export async function buildPartImportTemplateWorkbook(
   guide.addRows([
     ['列名', '是否必填', '说明'],
     ['备件名称*', '必填', '备件中文或英文名称，例如：B200 HGX GPU 基板、三星 3.84TB NVMe 硬盘。'],
-    ['分类', '选填', `建议使用预置分类（${categoriesText}）；留空追踪模式时将自动继承分类默认追踪模式。`],
-    ['厂商', '选填', '部件原厂或供应商，例如：NVIDIA、Samsung、Delta、ASRR。'],
-    ['型号', '选填', '备件自身型号，例如：HGX-B200、PM9A3 3.84TB。'],
+    ['分类', '选填', `可参考预置分类（${categoriesText}），填写自定义分类也可直接导入保存，不会报错。`],
+    ['厂商', '选填', '部件原厂或供应商，例如：NVIDIA、Samsung、Delta、ASRR；填下拉列表外的值也可直接保存。'],
+    ['型号', '选填', '备件自身型号，例如：HGX-B200、PM9A3 3.84TB；填下拉列表外的值也可直接保存。'],
     ['BOM物料号', '选填', '整机厂 BOM 内部料号（如 ASRR BOM 的 F 列 04G550045011AR），重复导入时优先用于去重更新。'],
     ['原厂料号(P/N)', '选填', '部件原厂 MPN（如 935-26287-00A0-000、MZQL23T8HCLS-00A07）。'],
     ['适用机型', '选填', '可填写多个整机型号，例如：B200, B300 / Micas-W6940。'],
-    ['追踪模式(SERIALIZED/BULK)', '选填', 'SERIALIZED（按单件 SN 追踪，适合 GPU/主板/硬盘/内存/光模块）或 BULK（按数量管理，适合风扇/线缆/支架）。留空则按分类默认模式。'],
     ['计量单位', '选填', '留空默认“件”，也可填：块、根、台、个、条等。'],
     ['最低库存', '选填', '低库存告警阈值，非负整数，留空默认为 0。'],
     ['备件编码(留空自动生成)', '选填', '留空时系统自动生成 SP-000001 流水号；更新已有备件时可填原编码或依赖 BOM 物料号自动匹配。'],
