@@ -106,16 +106,14 @@ export class InventoryService {
           }
         : {}),
       ...(query.model?.trim()
+        ? { model: { contains: query.model.trim(), mode: 'insensitive' } }
+        : {}),
+      ...(query.compatibleModel?.trim()
         ? {
-            OR: [
-              { model: { contains: query.model.trim(), mode: 'insensitive' } },
-              {
-                compatibleModels: {
-                  contains: query.model.trim(),
-                  mode: 'insensitive',
-                },
-              },
-            ],
+            compatibleModels: {
+              contains: query.compatibleModel.trim(),
+              mode: 'insensitive',
+            },
           }
         : {}),
       ...(query.trackingMode
@@ -172,15 +170,53 @@ export class InventoryService {
     return map;
   }
 
+  private async partFacets() {
+    const rows = await this.db.sparePart.findMany({
+      select: {
+        category: true,
+        manufacturer: true,
+        model: true,
+        compatibleModels: true,
+      },
+    });
+    const collect = (values: (string | null | undefined)[]) => {
+      const seen = new Map<string, string>();
+      for (const raw of values) {
+        const v = raw?.trim();
+        if (!v) continue;
+        const key = v.toLowerCase();
+        if (!seen.has(key)) seen.set(key, v);
+      }
+      return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    };
+    const compatibleTokens: string[] = [];
+    for (const r of rows) {
+      if (!r.compatibleModels) continue;
+      for (const part of r.compatibleModels.split(/[,/，、;；]+/)) {
+        const t = part.trim();
+        if (t) compatibleTokens.push(t);
+      }
+    }
+    return {
+      categories: collect(rows.map((r) => r.category)),
+      manufacturers: collect(rows.map((r) => r.manufacturer)),
+      models: collect(rows.map((r) => r.model)),
+      compatibleModels: collect(compatibleTokens),
+    };
+  }
+
   async parts(query: PartQuery) {
     const where = this.partWhere(query);
     if (query.lowStock === 'true') {
       where.active = true;
-      const all = await this.db.sparePart.findMany({
-        where,
-        include: { balances: { include: { warehouse: true } } },
-        orderBy: { sku: 'asc' },
-      });
+      const [all, facets] = await Promise.all([
+        this.db.sparePart.findMany({
+          where,
+          include: { balances: { include: { warehouse: true } } },
+          orderBy: { sku: 'asc' },
+        }),
+        this.partFacets(),
+      ]);
       const filtered = all
         .map((p) => ({
           ...p,
@@ -198,9 +234,10 @@ export class InventoryService {
         total: filtered.length,
         page: query.page,
         pageSize: query.pageSize,
+        facets,
       };
     }
-    const [items, total] = await Promise.all([
+    const [items, total, facets] = await Promise.all([
       this.db.sparePart.findMany({
         where,
         include: { balances: { include: { warehouse: true } } },
@@ -209,6 +246,7 @@ export class InventoryService {
         take: query.pageSize,
       }),
       this.db.sparePart.count({ where }),
+      this.partFacets(),
     ]);
     const unitCounts = await this.attachUnitCounts(items);
     return {
@@ -220,6 +258,7 @@ export class InventoryService {
       total,
       page: query.page,
       pageSize: query.pageSize,
+      facets,
     };
   }
 

@@ -4,11 +4,18 @@ export interface Named {
   id: string;
   name: string;
 }
+export interface PartFacets {
+  categories: string[];
+  manufacturers: string[];
+  models: string[];
+  compatibleModels: string[];
+}
 export interface Page<T> {
   items: T[];
   total: number;
   page: number;
   pageSize: number;
+  facets?: PartFacets;
 }
 export interface Asset {
   id: string;

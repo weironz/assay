@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
 import { useAuth } from '../../stores/auth';
 import {
+  DictionaryItem,
   Options,
   Page,
   Part,
@@ -19,7 +20,6 @@ import PartImportModal from './PartImportModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
 import {
   Activity,
-  ComboboxInput,
   Field,
   Files,
   Failure,
@@ -33,6 +33,235 @@ import {
   panel,
   secondary,
 } from './ui';
+
+interface FilterOption {
+  value: string;
+  label: string;
+}
+
+function mergeFilterOptions(
+  dictItems: DictionaryItem[] = [],
+  facetValues: string[] = [],
+): FilterOption[] {
+  const seen = new Map<string, FilterOption>();
+  for (const item of dictItems) {
+    const key = item.value.trim().toLowerCase();
+    if (!key) continue;
+    seen.set(key, {
+      value: item.value,
+      label:
+        item.label && item.label !== item.value
+          ? `${item.value} (${item.label})`
+          : item.value,
+    });
+  }
+  for (const raw of facetValues) {
+    const v = raw.trim();
+    const key = v.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.set(key, { value: v, label: v });
+  }
+  return Array.from(seen.values());
+}
+
+function ColumnFilterHeader({
+  label,
+  value,
+  options,
+  allowText = false,
+  allLabel,
+  filterPlaceholder,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: FilterOption[];
+  allowText?: boolean;
+  allLabel: string;
+  filterPlaceholder: string;
+  onChange: (next: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [pos, setPos] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  const toggle = () => {
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const width = 224;
+      const left = Math.min(
+        Math.max(8, rect.left),
+        window.innerWidth - width - 8,
+      );
+      setPos({ top: rect.bottom + 6, left });
+      setQuery(allowText ? value : '');
+    }
+    setOpen((prev) => !prev);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        popRef.current?.contains(target) ||
+        btnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onScroll = (e: Event) => {
+      if (popRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open]);
+
+  const showSearch = allowText || options.length > 6;
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (o) =>
+        o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q),
+    );
+  }, [options, query]);
+
+  const active = !!value;
+
+  return (
+    <th className="whitespace-nowrap pb-2.5 pr-4">
+      <button
+        ref={btnRef}
+        type="button"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={toggle}
+        className={
+          'inline-flex items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-gray-800 ' +
+          (active
+            ? 'font-semibold text-brand-700 dark:text-brand-300'
+            : 'text-gray-500')
+        }
+      >
+        <span>{label}</span>
+        <svg
+          className={'h-3.5 w-3.5 ' + (active ? 'text-brand-600 dark:text-brand-300' : 'text-gray-400')}
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M1.5 2.75A.75.75 0 0 1 2.25 2h11.5a.75.75 0 0 1 .58 1.22L10 8.55v4.2a.75.75 0 0 1-1.14.64l-2.25-1.35a.75.75 0 0 1-.36-.64V8.55L1.67 3.22A.75.75 0 0 1 1.5 2.75Z" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          ref={popRef}
+          style={{ top: pos.top, left: pos.left }}
+          className="fixed z-50 w-56 rounded-lg border border-gray-200 bg-white p-1.5 text-sm font-normal text-gray-800 shadow-lg dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+        >
+          {showSearch && (
+            <form
+              className="mb-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (allowText) {
+                  onChange(query.trim());
+                  setOpen(false);
+                }
+              }}
+            >
+              <input
+                autoFocus
+                type="text"
+                className="w-full rounded border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-gray-700 dark:bg-gray-950"
+                placeholder={filterPlaceholder}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </form>
+          )}
+          <ul className="max-h-56 overflow-y-auto py-0.5 text-xs">
+            <li>
+              <button
+                type="button"
+                className={
+                  'flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-gray-800 ' +
+                  (!value ? 'font-semibold text-brand-700 dark:text-brand-300' : '')
+                }
+                onClick={() => {
+                  onChange('');
+                  setOpen(false);
+                }}
+              >
+                <span>{allLabel}</span>
+                {!value && <span>✓</span>}
+              </button>
+            </li>
+            {filtered.map((o) => {
+              const selected =
+                value.toLowerCase() === o.value.toLowerCase();
+              return (
+                <li key={o.value}>
+                  <button
+                    type="button"
+                    className={
+                      'flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-gray-800 ' +
+                      (selected
+                        ? 'font-semibold text-brand-700 dark:text-brand-300'
+                        : '')
+                    }
+                    onClick={() => {
+                      onChange(o.value);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="truncate">{o.label}</span>
+                    {selected && <span>✓</span>}
+                  </button>
+                </li>
+              );
+            })}
+            {allowText &&
+              query.trim() &&
+              !filtered.some(
+                (o) => o.value.toLowerCase() === query.trim().toLowerCase(),
+              ) && (
+                <li>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-brand-700 hover:bg-gray-100 dark:text-brand-300 dark:hover:bg-gray-800"
+                    onClick={() => {
+                      onChange(query.trim());
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="truncate">“{query.trim()}”</span>
+                  </button>
+                </li>
+              )}
+          </ul>
+        </div>
+      )}
+    </th>
+  );
+}
 
 function usePartFields(options?: Options, editing?: boolean): Field[] {
   const { t } = useTranslation();
@@ -86,6 +315,7 @@ export default function PartsPage() {
     [category, setCategory] = useState(''),
     [manufacturer, setManufacturer] = useState(''),
     [model, setModel] = useState(''),
+    [compatibleModel, setCompatibleModel] = useState(''),
     [activeFilter, setActiveFilter] = useState(''),
     [lowStock, setLowStock] = useState(false),
     [page, setPage] = useState(1),
@@ -103,6 +333,7 @@ export default function PartsPage() {
     category: category || undefined,
     manufacturer: manufacturer || undefined,
     model: model || undefined,
+    compatibleModel: compatibleModel || undefined,
     active: activeFilter || undefined,
     lowStock: lowStock ? 'true' : undefined,
     page,
@@ -119,171 +350,322 @@ export default function PartsPage() {
     setCategory('');
     setManufacturer('');
     setModel('');
+    setCompatibleModel('');
     setActiveFilter('');
     setLowStock(false);
     setPage(1);
   };
 
-  const hasFilters = !!(
-    search ||
-    category ||
-    manufacturer ||
-    model ||
-    activeFilter ||
-    lowStock
+  const categoryOptions = useMemo(
+    () =>
+      mergeFilterOptions(
+        options.data?.dictionaries?.categories,
+        parts.data?.facets?.categories,
+      ),
+    [options.data?.dictionaries?.categories, parts.data?.facets?.categories],
   );
+  const manufacturerOptions = useMemo(
+    () =>
+      mergeFilterOptions(
+        options.data?.dictionaries?.manufacturers,
+        parts.data?.facets?.manufacturers,
+      ),
+    [
+      options.data?.dictionaries?.manufacturers,
+      parts.data?.facets?.manufacturers,
+    ],
+  );
+  const modelOptions = useMemo(
+    () =>
+      mergeFilterOptions(
+        options.data?.dictionaries?.models,
+        parts.data?.facets?.models,
+      ),
+    [options.data?.dictionaries?.models, parts.data?.facets?.models],
+  );
+  const compatibleModelOptions = useMemo(
+    () =>
+      mergeFilterOptions([], parts.data?.facets?.compatibleModels),
+    [parts.data?.facets?.compatibleModels],
+  );
+
+  const activeTags: { key: string; label: string; clear: () => void }[] = [];
+  if (search)
+    activeTags.push({
+      key: 'search',
+      label: `${t('cop.search')}: ${search}`,
+      clear: () => {
+        setDraft('');
+        setSearch('');
+        setPage(1);
+      },
+    });
+  if (category)
+    activeTags.push({
+      key: 'category',
+      label: `${t('cop.category')}: ${category}`,
+      clear: () => {
+        setCategory('');
+        setPage(1);
+      },
+    });
+  if (manufacturer)
+    activeTags.push({
+      key: 'manufacturer',
+      label: `${t('cop.manufacturer')}: ${manufacturer}`,
+      clear: () => {
+        setManufacturer('');
+        setPage(1);
+      },
+    });
+  if (model)
+    activeTags.push({
+      key: 'model',
+      label: `${t('cop.model')}: ${model}`,
+      clear: () => {
+        setModel('');
+        setPage(1);
+      },
+    });
+  if (compatibleModel)
+    activeTags.push({
+      key: 'compatibleModel',
+      label: `${t('cop.compatibleModels')}: ${compatibleModel}`,
+      clear: () => {
+        setCompatibleModel('');
+        setPage(1);
+      },
+    });
+  if (lowStock)
+    activeTags.push({
+      key: 'lowStock',
+      label: t('cop.lowStockOnly'),
+      clear: () => {
+        setLowStock(false);
+        setPage(1);
+      },
+    });
+  if (activeFilter)
+    activeTags.push({
+      key: 'active',
+      label: `${t('cop.status')}: ${t(activeFilter === 'true' ? 'cop.active' : 'cop.inactive')}`,
+      clear: () => {
+        setActiveFilter('');
+        setPage(1);
+      },
+    });
 
   return (
     <>
-      <PageHeading title={t('cop.parts')} hint={t('cop.partsHint')}>
-        {has('inventory:manage') && (
-          <>
-            <button
-              type="button"
-              className={secondary}
-              onClick={() => setImporting(true)}
-            >
-              {t('cop.importParts')}
-            </button>
-            <button
-              type="button"
-              className={secondary}
-              onClick={() => setDictOpen(true)}
-            >
-              {t('cop.manageDictionaries')}
-            </button>
-            <button className={button} onClick={() => setCreating(true)}>
-              {t('cop.newPart')}
-            </button>
-          </>
-        )}
-      </PageHeading>
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSearch(draft);
-          setPage(1);
-        }}
-      >
-        <input
-          className={input + ' max-w-xs'}
-          aria-label={t('cop.search')}
-          placeholder={t('cop.search')}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.category')}
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.category')}
-          </option>
-          {options.data?.dictionaries?.categories.map((c) => (
-            <option key={c.id} value={c.value}>
-              {c.label || c.value}
-            </option>
-          ))}
-        </select>
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.manufacturer')}
-          value={manufacturer}
-          onChange={(e) => {
-            setManufacturer(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.manufacturer')}
-          </option>
-          {options.data?.dictionaries?.manufacturers.map((m) => (
-            <option key={m.id} value={m.value}>
-              {m.label || m.value}
-            </option>
-          ))}
-        </select>
-        <ComboboxInput
-          className="w-40"
-          ariaLabel={t('cop.model')}
-          placeholder={t('cop.model')}
-          value={model}
-          options={dictionaryOptions(options.data?.dictionaries?.models)}
-          onChange={(v) => {
-            setModel(v);
-            setPage(1);
-          }}
-        />
-        <select
-          className={input + ' max-w-32'}
-          aria-label={t('cop.status')}
-          value={activeFilter}
-          onChange={(e) => {
-            setActiveFilter(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.status')}
-          </option>
-          <option value="true">{t('cop.active')}</option>
-          <option value="false">{t('cop.inactive')}</option>
-        </select>
-        <label className="flex items-center gap-1.5 px-2 text-sm text-gray-600 dark:text-gray-300">
-          <input
-            type="checkbox"
-            checked={lowStock}
-            onChange={(e) => {
-              setLowStock(e.target.checked);
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-2xl font-semibold">{t('cop.parts')}</h1>
+          {parts.data && (
+            <span className="text-sm text-gray-400">{parts.data.total}</span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <form
+            className="relative"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSearch(draft.trim());
               setPage(1);
             }}
-          />
-          {t('cop.lowStockOnly')}
-        </label>
-        <button className={secondary}>{t('cop.search')}</button>
-        {hasFilters && (
-          <button type="button" className={secondary} onClick={resetFilters}>
+          >
+            <svg
+              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
+                clipRule="evenodd"
+              />
+            </svg>
+            <input
+              className={input + ' w-64 pl-8 pr-7 sm:w-72'}
+              aria-label={t('cop.search')}
+              placeholder={t('cop.partSearchPlaceholder')}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (!e.target.value.trim() && search) {
+                  setSearch('');
+                  setPage(1);
+                }
+              }}
+            />
+            {draft && (
+              <button
+                type="button"
+                aria-label={t('cop.resetFilters')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-600"
+                onClick={() => {
+                  setDraft('');
+                  setSearch('');
+                  setPage(1);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </form>
+          {has('inventory:manage') && (
+            <>
+              <button
+                type="button"
+                className={secondary}
+                onClick={() => setImporting(true)}
+              >
+                {t('cop.importParts')}
+              </button>
+              <button
+                type="button"
+                className={secondary}
+                onClick={() => setDictOpen(true)}
+              >
+                {t('cop.manageDictionaries')}
+              </button>
+              <button className={button} onClick={() => setCreating(true)}>
+                {t('cop.newPart')}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {activeTags.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          {activeTags.map((tag) => (
+            <span
+              key={tag.key}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300"
+            >
+              {tag.label}
+              <button
+                type="button"
+                className="ml-0.5 hover:text-brand-900 dark:hover:text-white"
+                onClick={tag.clear}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            className="text-gray-500 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
+            onClick={resetFilters}
+          >
             {t('cop.resetFilters')}
           </button>
-        )}
-      </form>
+        </div>
+      )}
+
       {parts.isError && <Failure error={parts.error} retry={parts.refetch} />}
       {deleteMut.isError && <Failure error={deleteMut.error} />}
       <div className={panel + ' overflow-x-auto'}>
         <table className="w-full text-left text-sm">
-          <thead className="border-b text-gray-500">
+          <thead className="border-b text-xs text-gray-500">
             <tr>
-              {[
-                'sku',
-                'name',
-                'category',
-                'model',
-                'totalStock',
-                'minimumStock',
-                'status',
-              ].map((k) => (
-                <th key={k} className="pb-3 pr-4">
-                  {t('cop.' + k)}
-                </th>
-              ))}
+              <th className="whitespace-nowrap pb-2.5 pr-4">{t('cop.sku')}</th>
+              <th className="whitespace-nowrap pb-2.5 pr-4">{t('cop.name')}</th>
+              <ColumnFilterHeader
+                label={t('cop.category')}
+                value={category}
+                options={categoryOptions}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setCategory(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
+                label={t('cop.manufacturer')}
+                value={manufacturer}
+                options={manufacturerOptions}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setManufacturer(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
+                label={t('cop.model')}
+                value={model}
+                options={modelOptions}
+                allowText
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setModel(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
+                label={t('cop.compatibleModels')}
+                value={compatibleModel}
+                options={compatibleModelOptions}
+                allowText
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setCompatibleModel(v);
+                  setPage(1);
+                }}
+              />
+              <th className="whitespace-nowrap pb-2.5 pr-4">
+                {t('cop.bomPartNumber')}
+              </th>
+              <th className="whitespace-nowrap pb-2.5 pr-4">
+                {t('cop.partNumber')}
+              </th>
+              <ColumnFilterHeader
+                label={t('cop.totalStock')}
+                value={lowStock ? 'low' : ''}
+                options={[{ value: 'low', label: t('cop.lowStockOnly') }]}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setLowStock(v === 'low');
+                  setPage(1);
+                }}
+              />
+              <th className="whitespace-nowrap pb-2.5 pr-4">
+                {t('cop.minimumStock')}
+              </th>
+              <ColumnFilterHeader
+                label={t('cop.status')}
+                value={activeFilter}
+                options={[
+                  { value: 'true', label: t('cop.active') },
+                  { value: 'false', label: t('cop.inactive') },
+                ]}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setActiveFilter(v);
+                  setPage(1);
+                }}
+              />
               {has('inventory:manage') && (
-                <th className="pb-3 text-right">{t('cop.actions')}</th>
+                <th className="whitespace-nowrap pb-2.5 text-right">
+                  {t('cop.actions')}
+                </th>
               )}
             </tr>
           </thead>
           <tbody>
             {parts.data?.items.map((p) => (
               <tr
-                className="border-b border-gray-100 dark:border-gray-800"
+                className="border-b border-gray-100 hover:bg-gray-50/60 dark:border-gray-800 dark:hover:bg-gray-800/40"
                 key={p.id}
               >
-                <td className="py-3 pr-4 font-mono text-xs">
+                <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs">
                   <Link
                     className="text-brand-700 underline dark:text-brand-300"
                     to={'/spare-parts/' + p.id}
@@ -291,42 +673,38 @@ export default function PartsPage() {
                     {p.sku}
                   </Link>
                 </td>
-                <td className="pr-4">
-                  <div>{p.name}</div>
-                  {p.bomPartNumber && (
-                    <span className="mr-2 font-mono text-xs text-gray-400">
-                      BOM: {p.bomPartNumber}
-                    </span>
-                  )}
-                  {p.partNumber && (
-                    <span className="font-mono text-xs text-gray-400">
-                      P/N: {p.partNumber}
-                    </span>
-                  )}
-                </td>
-                <td className="pr-4 text-xs text-gray-500">
+                <td className="min-w-44 py-2.5 pr-4 font-medium">{p.name}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
                   {p.category || '—'}
                 </td>
-                <td className="pr-4 text-xs">
-                  {[p.manufacturer, p.model].filter(Boolean).join(' / ') || '—'}
-                  {p.compatibleModels && (
-                    <span className="block text-gray-400">
-                      {p.compatibleModels}
-                    </span>
-                  )}
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
+                  {p.manufacturer || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                  {p.model || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
+                  {p.compatibleModels || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-gray-600 dark:text-gray-300">
+                  {p.bomPartNumber || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-gray-600 dark:text-gray-300">
+                  {p.partNumber || '—'}
                 </td>
                 <td
                   className={
-                    p.active && p.totalQuantity < p.minimumStock
-                      ? 'pr-4 font-semibold text-amber-600'
-                      : 'pr-4'
+                    'whitespace-nowrap py-2.5 pr-4 tabular-nums ' +
+                    (p.active && p.totalQuantity < p.minimumStock
+                      ? 'font-semibold text-amber-600'
+                      : '')
                   }
                 >
                   {p.totalQuantity} {p.unit}
                   {p.active && p.totalQuantity < p.minimumStock && (
-                    <span className="ml-2 text-xs">{t('cop.lowStock')}</span>
+                    <span className="ml-1.5 text-xs">{t('cop.lowStock')}</span>
                   )}
-                  {(p.unitCounts?.FAULTY || p.unitCounts?.RMA_OUT) ? (
+                  {p.unitCounts?.FAULTY || p.unitCounts?.RMA_OUT ? (
                     <span className="block text-xs font-normal text-gray-400">
                       {p.unitCounts?.FAULTY
                         ? `${t('cop.faultyShort')}:${p.unitCounts.FAULTY} `
@@ -337,12 +715,14 @@ export default function PartsPage() {
                     </span>
                   ) : null}
                 </td>
-                <td className="pr-4">{p.minimumStock}</td>
-                <td className="pr-4">
+                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">
+                  {p.minimumStock}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
                   {t(p.active ? 'cop.active' : 'cop.inactive')}
                 </td>
                 {has('inventory:manage') && (
-                  <td className="whitespace-nowrap text-right text-xs">
+                  <td className="whitespace-nowrap py-2.5 text-right text-xs">
                     <button
                       type="button"
                       className="mr-3 text-brand-700 hover:underline dark:text-brand-300"

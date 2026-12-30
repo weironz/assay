@@ -47,6 +47,7 @@ export class PartQuery extends PageQuery {
   @IsOptional() @IsString() @MaxLength(100) category?: string;
   @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
   @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional() @IsString() @MaxLength(120) compatibleModel?: string;
   @IsOptional() @IsIn(['BULK', 'SERIALIZED']) trackingMode?: string;
   @IsOptional() @IsIn(['true', 'false']) active?: string;
   @IsOptional() @IsIn(['true', 'false']) lowStock?: string;

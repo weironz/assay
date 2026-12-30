@@ -192,6 +192,8 @@ export const copEn = {
   importActionCreate: 'Create',
   importActionUpdate: 'Update',
   importActionError: 'Error',
+  partSearchPlaceholder: 'Search name, SKU, BOM, P/N, model…',
+  filterPlaceholder: 'Filter…',
 };
 export const copZhCN = {
   chooseOne: '请选择',
@@ -384,6 +386,8 @@ export const copZhCN = {
   importActionCreate: '新增',
   importActionUpdate: '更新',
   importActionError: '错误',
+  partSearchPlaceholder: '搜名称 / 编码 / BOM / 原厂料号 / 型号…',
+  filterPlaceholder: '输入关键词筛选…',
 };
 export const copZhTW = {
   chooseOne: '請選擇',
@@ -576,6 +580,8 @@ export const copZhTW = {
   importActionCreate: '新增',
   importActionUpdate: '更新',
   importActionError: '錯誤',
+  partSearchPlaceholder: '搜名稱 / 編碼 / BOM / 原廠料號 / 型號…',
+  filterPlaceholder: '輸入關鍵字篩選…',
 };
 export const copTh = {
   chooseOne: 'เลือกตัวเลือก',
@@ -768,4 +774,6 @@ export const copTh = {
   importActionCreate: 'สร้างใหม่',
   importActionUpdate: 'อัปเดต',
   importActionError: 'ผิดพลาด',
+  partSearchPlaceholder: 'ค้นหาชื่อ / SKU / BOM / P/N / รุ่น…',
+  filterPlaceholder: 'กรอง…',
 };
