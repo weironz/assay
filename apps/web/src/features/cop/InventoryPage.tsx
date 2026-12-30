@@ -12,24 +12,29 @@ import {
   Options,
   Page,
   Part,
+  SparePartUnit,
   StockOperation,
   Warehouse,
   exportCSV,
   useCopCatalogue,
   useCopQuery,
 } from './api';
+import StockOperationModal from './StockOperationModal';
+import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
 import {
   Failure,
   Field,
   PageHeading,
   Pager,
   ResourceForm,
+  Status,
   button,
+  dangerText,
   input,
   panel,
   secondary,
 } from './ui';
-const types = ['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST'];
+
 export default function InventoryPage() {
   const { t } = useTranslation();
   const { has } = useAuth();
@@ -43,6 +48,12 @@ export default function InventoryPage() {
       : 1;
   const warehouseId = params.get('warehouseId') || '';
   const sparePartId = params.get('sparePartId') || '';
+  const datacenterId = params.get('datacenterId') || '';
+  const unitStatus = params.get('status') || '';
+  const opType = params.get('type') || '';
+  const search = params.get('search') || '';
+  const [searchDraft, setSearchDraft] = useState(search);
+
   const updateFilters = (changes: Record<string, string>) => {
     setParams((current) => {
       const next = new URLSearchParams(current);
@@ -61,11 +72,17 @@ export default function InventoryPage() {
       else next.set('page', String(value));
       return next;
     });
+
   const [operationOpen, setOperationOpen] = useState(false),
     [editingWarehouse, setEditingWarehouse] = useState<
       Warehouse | null | undefined
     >(undefined),
-    [reverse, setReverse] = useState<StockOperation | null>(null);
+    [reverse, setReverse] = useState<StockOperation | null>(null),
+    [rmaModal, setRmaModal] = useState<{
+      unit: SparePartUnit;
+      action: RmaAction;
+    } | null>(null);
+
   const warehouses = useCopQuery<Warehouse[]>('/warehouses');
   const options = useCopQuery<Options>('/platform/options');
   const parts = useCopCatalogue<Part>('/spare-parts');
@@ -75,25 +92,51 @@ export default function InventoryPage() {
     ticketNo: string;
     title: string;
   }>('/tickets', has('ticket:read'));
-  const filter = {
+
+  const opFilter = {
     page,
     warehouseId: warehouseId || undefined,
     sparePartId: sparePartId || undefined,
+    datacenterId: datacenterId || undefined,
+    type: opType || undefined,
+    search: search || undefined,
   };
+  const balanceFilter = {
+    page,
+    warehouseId: warehouseId || undefined,
+    sparePartId: sparePartId || undefined,
+    search: search || undefined,
+  };
+  const unitFilter = {
+    page,
+    warehouseId: warehouseId || undefined,
+    sparePartId: sparePartId || undefined,
+    datacenterId: datacenterId || undefined,
+    status: unitStatus || undefined,
+    search: search || undefined,
+  };
+
   const operations = useCopQuery<Page<StockOperation>>(
     '/inventory/operations',
-    filter,
+    opFilter,
     tab === 'operations',
   );
   const balances = useCopQuery<Page<Balance>>(
     '/inventory/balances',
-    filter,
+    balanceFilter,
     tab === 'balances',
   );
+  const units = useCopQuery<Page<SparePartUnit>>(
+    '/spare-part-units',
+    unitFilter,
+    tab === 'units',
+  );
+
   const exporting = useMutation({
     mutationFn: () =>
-      exportCSV('/inventory/export', filter, 'greenstor-stock-ledger.csv'),
+      exportCSV('/inventory/export', opFilter, 'greenstor-stock-ledger.csv'),
   });
+
   const warehouseFields: Field[] = [
     { key: 'code', label: 'warehouseCode', required: true },
     { key: 'name', required: true },
@@ -107,10 +150,7 @@ export default function InventoryPage() {
     },
     { key: 'active', type: 'checkbox' },
   ];
-  const warehouseOptions =
-    warehouses.data
-      ?.filter((w) => w.active)
-      .map((w) => ({ value: w.id, label: w.code + ' · ' + w.name })) ?? [];
+
   const stock = operations.data;
   return (
     <>
@@ -120,13 +160,15 @@ export default function InventoryPage() {
       >
         {tab !== 'warehouses' && (
           <>
-            <button
-              className={secondary}
-              disabled={exporting.isPending}
-              onClick={() => exporting.mutate()}
-            >
-              {t('cop.export')}
-            </button>
+            {tab === 'operations' && (
+              <button
+                className={secondary}
+                disabled={exporting.isPending}
+                onClick={() => exporting.mutate()}
+              >
+                {t('cop.export')}
+              </button>
+            )}
             {has('inventory:manage') && (
               <button className={button} onClick={() => setOperationOpen(true)}>
                 {t('cop.newOperation')}
@@ -141,14 +183,25 @@ export default function InventoryPage() {
         )}
       </PageHeading>
       {tab !== 'warehouses' && (
-        <div className="mb-4 flex flex-wrap gap-3">
+        <form
+          className="mb-4 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateFilters({ search: searchDraft.trim() });
+          }}
+        >
+          <input
+            className={input + ' max-w-52'}
+            aria-label={t('cop.search')}
+            placeholder={t('cop.search')}
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
+          />
           <select
-            className={input + ' max-w-xs'}
+            className={input + ' max-w-48'}
             aria-label={t('cop.warehouse')}
             value={warehouseId}
-            onChange={(e) => {
-              updateFilters({ warehouseId: e.target.value });
-            }}
+            onChange={(e) => updateFilters({ warehouseId: e.target.value })}
           >
             <option value="">
               {t('cop.all')} · {t('cop.warehouse')}
@@ -160,12 +213,10 @@ export default function InventoryPage() {
             ))}
           </select>
           <select
-            className={input + ' max-w-xs'}
+            className={input + ' max-w-56'}
             aria-label={t('cop.parts')}
             value={sparePartId}
-            onChange={(e) => {
-              updateFilters({ sparePartId: e.target.value });
-            }}
+            onChange={(e) => updateFilters({ sparePartId: e.target.value })}
           >
             <option value="">
               {t('cop.all')} · {t('cop.parts')}
@@ -176,7 +227,63 @@ export default function InventoryPage() {
               </option>
             ))}
           </select>
-        </div>
+          {(tab === 'operations' || tab === 'units') && (
+            <select
+              className={input + ' max-w-40'}
+              aria-label={t('cop.targetSite')}
+              value={datacenterId}
+              onChange={(e) => updateFilters({ datacenterId: e.target.value })}
+            >
+              <option value="">
+                {t('cop.all')} · {t('cop.targetSite')}
+              </option>
+              {options.data?.datacenters.map((dc) => (
+                <option key={dc.id} value={dc.id}>
+                  {dc.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {tab === 'operations' && (
+            <select
+              className={input + ' max-w-36'}
+              aria-label={t('cop.operationType')}
+              value={opType}
+              onChange={(e) => updateFilters({ type: e.target.value })}
+            >
+              <option value="">
+                {t('cop.all')} · {t('cop.operationType')}
+              </option>
+              {['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST', 'REVERSAL'].map(
+                (v) => (
+                  <option key={v} value={v}>
+                    {t('cop.' + v)}
+                  </option>
+                ),
+              )}
+            </select>
+          )}
+          {tab === 'units' && (
+            <select
+              className={input + ' max-w-40'}
+              aria-label={t('cop.status')}
+              value={unitStatus}
+              onChange={(e) => updateFilters({ status: e.target.value })}
+            >
+              <option value="">
+                {t('cop.all')} · {t('cop.status')}
+              </option>
+              {['IN_STOCK', 'INSTALLED', 'FAULTY', 'RMA_OUT', 'SCRAPPED'].map(
+                (st) => (
+                  <option key={st} value={st}>
+                    {t('cop.' + st)}
+                  </option>
+                ),
+              )}
+            </select>
+          )}
+          <button className={secondary}>{t('cop.search')}</button>
+        </form>
       )}
       {exporting.isError && <Failure error={exporting.error} />}
       {warehouses.isError && (
@@ -195,6 +302,7 @@ export default function InventoryPage() {
                   'operationType',
                   'parts',
                   'warehouse',
+                  'targetSite',
                   'delta',
                   'before',
                   'after',
@@ -231,13 +339,19 @@ export default function InventoryPage() {
                     </td>
                     <td className="pr-4">
                       <Link
-                        className="text-brand-700 underline"
+                        className="font-mono text-xs text-brand-700 underline dark:text-brand-300"
                         to={'/spare-parts/' + op.sparePart.id}
                       >
                         {op.sparePart.sku}
                       </Link>
+                      <span className="block text-xs text-gray-500">
+                        {op.sparePart.name}
+                      </span>
                     </td>
                     <td className="pr-4">{m.warehouse.name}</td>
+                    <td className="pr-4 text-xs">
+                      {op.datacenter?.name || '—'}
+                    </td>
                     <td className="pr-4 tabular-nums">
                       {m.delta > 0 ? '+' : ''}
                       {m.delta}
@@ -245,11 +359,17 @@ export default function InventoryPage() {
                     <td className="pr-4 tabular-nums">{m.before}</td>
                     <td className="pr-4 tabular-nums">{m.after}</td>
                     <td className="pr-4">{op.actorName}</td>
-                    <td className="min-w-40 pr-4">
+                    <td className="min-w-44 pr-4">
                       <p>{op.reason}</p>
+                      {op.returnedFaultySerial && (
+                        <p className="font-mono text-xs text-amber-600">
+                          {t('cop.returnedFaultySerial')}:{' '}
+                          {op.returnedFaultySerial}
+                        </p>
+                      )}
                       {op.asset && has('asset:read') && (
                         <Link
-                          className="block text-xs text-brand-700"
+                          className="block text-xs text-brand-700 dark:text-brand-300"
                           to={'/assets/' + op.asset.id}
                         >
                           {op.asset.code || op.asset.name}
@@ -257,7 +377,7 @@ export default function InventoryPage() {
                       )}
                       {op.ticket && (
                         <Link
-                          className="block text-xs text-brand-700"
+                          className="block text-xs text-brand-700 dark:text-brand-300"
                           to={'/tickets/' + op.ticket.id}
                         >
                           {op.ticket.ticketNo}
@@ -298,11 +418,13 @@ export default function InventoryPage() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr>
-                  {['warehouse', 'sku', 'name', 'quantity', 'unit'].map((k) => (
-                    <th className="pb-3 pr-4 text-gray-500" key={k}>
-                      {t('cop.' + k)}
-                    </th>
-                  ))}
+                  {['warehouse', 'sku', 'name', 'trackingMode', 'quantity', 'unit'].map(
+                    (k) => (
+                      <th className="pb-3 pr-4 text-gray-500" key={k}>
+                        {t('cop.' + k)}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -312,16 +434,19 @@ export default function InventoryPage() {
                     key={b.warehouseId + b.sparePartId}
                   >
                     <td className="py-3 pr-4">{b.warehouse.name}</td>
-                    <td className="pr-4">
+                    <td className="pr-4 font-mono text-xs">
                       <Link
-                        className="text-brand-700 underline"
+                        className="text-brand-700 underline dark:text-brand-300"
                         to={'/spare-parts/' + b.sparePartId}
                       >
                         {b.sparePart.sku}
                       </Link>
                     </td>
                     <td className="pr-4">{b.sparePart.name}</td>
-                    <td className="pr-4">{b.quantity}</td>
+                    <td className="pr-4">
+                      <Status value={b.sparePart.trackingMode || 'BULK'} />
+                    </td>
+                    <td className="pr-4 tabular-nums">{b.quantity}</td>
                     <td>{b.sparePart.unit}</td>
                   </tr>
                 ))}
@@ -334,6 +459,165 @@ export default function InventoryPage() {
           <Pager
             page={page}
             total={balances.data?.total ?? 0}
+            onChange={setPage}
+          />
+        </div>
+      )}
+      {tab === 'units' && (
+        <div className={panel + ' overflow-x-auto'}>
+          {units.isError && (
+            <Failure error={units.error} retry={units.refetch} />
+          )}
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b text-gray-500">
+                {[
+                  'serialNumber',
+                  'parts',
+                  'status',
+                  'warehouse',
+                  'targetSite',
+                  'targetDevice',
+                  'rmaNumber',
+                  'warrantyUntil',
+                ].map((k) => (
+                  <th className="pb-3 pr-4" key={k}>
+                    {t('cop.' + k)}
+                  </th>
+                ))}
+                {has('inventory:manage') && (
+                  <th className="pb-3 text-right">{t('cop.rmaAction')}</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {units.data?.items.map((u) => (
+                <tr
+                  key={u.id}
+                  className="border-t border-gray-100 align-top dark:border-gray-800"
+                >
+                  <td className="py-3 pr-4 font-mono text-xs font-medium">
+                    <div>{u.serialNumber}</div>
+                    {u.replacedBySerial && (
+                      <span className="text-gray-400">
+                        → {u.replacedBySerial}
+                      </span>
+                    )}
+                  </td>
+                  <td className="pr-4">
+                    <Link
+                      className="text-brand-700 underline dark:text-brand-300"
+                      to={'/spare-parts/' + u.sparePart.id}
+                    >
+                      {u.sparePart.sku}
+                    </Link>
+                    <span className="block text-xs text-gray-500">
+                      {u.sparePart.name}
+                    </span>
+                  </td>
+                  <td className="pr-4">
+                    <Status value={u.status} />
+                  </td>
+                  <td className="pr-4 text-xs">{u.warehouse?.name || '—'}</td>
+                  <td className="pr-4 text-xs">{u.datacenter?.name || '—'}</td>
+                  <td className="pr-4 text-xs">
+                    {u.asset ? (
+                      <Link
+                        className="text-brand-700 underline dark:text-brand-300"
+                        to={'/assets/' + u.asset.id}
+                      >
+                        {u.asset.code || u.asset.name}
+                      </Link>
+                    ) : (
+                      '—'
+                    )}
+                    {u.slotLocation && (
+                      <span className="block text-gray-400">
+                        {u.slotLocation}
+                      </span>
+                    )}
+                    {u.ticket && (
+                      <Link
+                        className="block text-brand-700 dark:text-brand-300"
+                        to={'/tickets/' + u.ticket.id}
+                      >
+                        {u.ticket.ticketNo}
+                      </Link>
+                    )}
+                  </td>
+                  <td className="pr-4 font-mono text-xs">
+                    {u.rmaNumber || '—'}
+                    {u.rmaVendor && (
+                      <span className="block font-sans text-gray-400">
+                        {u.rmaVendor}
+                      </span>
+                    )}
+                  </td>
+                  <td className="pr-4 text-xs">
+                    {u.warrantyUntil?.slice(0, 10) || '—'}
+                  </td>
+                  {has('inventory:manage') && (
+                    <td className="whitespace-nowrap text-right text-xs">
+                      {u.status === 'INSTALLED' && (
+                        <button
+                          type="button"
+                          className="text-amber-600 hover:underline"
+                          onClick={() =>
+                            setRmaModal({ unit: u, action: 'MARK_FAULTY' })
+                          }
+                        >
+                          {t('cop.markFaulty')}
+                        </button>
+                      )}
+                      {u.status === 'FAULTY' && (
+                        <button
+                          type="button"
+                          className="mr-2 text-brand-700 hover:underline dark:text-brand-300"
+                          onClick={() =>
+                            setRmaModal({ unit: u, action: 'START_RMA' })
+                          }
+                        >
+                          {t('cop.startRma')}
+                        </button>
+                      )}
+                      {(u.status === 'RMA_OUT' || u.status === 'FAULTY') && (
+                        <>
+                          <button
+                            type="button"
+                            className="mr-2 text-brand-700 hover:underline dark:text-brand-300"
+                            onClick={() =>
+                              setRmaModal({
+                                unit: u,
+                                action: 'RECEIVE_REPLACEMENT',
+                              })
+                            }
+                          >
+                            {t('cop.receiveReplacement')}
+                          </button>
+                          <button
+                            type="button"
+                            className={dangerText}
+                            onClick={() =>
+                              setRmaModal({ unit: u, action: 'SCRAP' })
+                            }
+                          >
+                            {t('cop.scrapUnit')}
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {units.data?.total === 0 && (
+            <p className="p-4 text-gray-400">{t('cop.empty')}</p>
+          )}
+          {units.isLoading && <p className="p-4">{t('cop.loading')}</p>}
+          <Pager
+            page={page}
+            total={units.data?.total ?? 0}
             onChange={setPage}
           />
         </div>
@@ -391,11 +675,12 @@ export default function InventoryPage() {
         />
       )}
       {operationOpen && (
-        <StockForm
-          initialPart={sparePartId}
-          warehouses={warehouseOptions}
+        <StockOperationModal
+          initialPartId={sparePartId}
+          warehouses={warehouses.data ?? []}
           parts={parts.data ?? []}
           assets={assets.data ?? []}
+          datacenters={options.data?.datacenters ?? []}
           tickets={tickets.data ?? []}
           onClose={() => setOperationOpen(false)}
         />
@@ -418,124 +703,14 @@ export default function InventoryPage() {
           }}
         />
       )}
+      {rmaModal && (
+        <UnitRmaModal
+          unit={rmaModal.unit}
+          action={rmaModal.action}
+          warehouses={warehouses.data ?? []}
+          onClose={() => setRmaModal(null)}
+        />
+      )}
     </>
-  );
-}
-function StockForm({
-  initialPart,
-  warehouses,
-  parts,
-  assets,
-  tickets,
-  onClose,
-}: {
-  initialPart: string;
-  warehouses: { value: string; label: string }[];
-  parts: Part[];
-  assets: Asset[];
-  tickets: { id: string; ticketNo: string; title: string }[];
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const [type, setType] = useState('RECEIVE');
-  const [key, setKey] = useState(requestId());
-  const fields: Field[] = [
-    {
-      key: 'sparePartId',
-      label: 'parts',
-      type: 'select',
-      required: true,
-      options: parts
-        .filter((p) => p.active)
-        .map((p) => ({ value: p.id, label: p.sku + ' · ' + p.name })),
-    },
-    {
-      key: 'warehouseId',
-      label: type === 'TRANSFER' ? 'sourceWarehouse' : 'warehouse',
-      type: 'select',
-      required: true,
-      options: warehouses,
-    },
-    ...(type === 'TRANSFER'
-      ? [
-          {
-            key: 'destinationWarehouseId',
-            label: 'destinationWarehouse',
-            type: 'select' as const,
-            required: true,
-            options: warehouses,
-          },
-        ]
-      : []),
-    {
-      key: 'quantity',
-      label: type === 'ADJUST' ? 'countedQuantity' : 'quantity',
-      type: 'number',
-      required: true,
-    },
-    { key: 'reason', type: 'textarea', required: true },
-    {
-      key: 'assetId',
-      label: 'assets',
-      type: 'select',
-      options: assets
-        .filter((a) => a.status !== 'RETIRED')
-        .map((a) => ({
-          value: a.id,
-          label: (a.code || a.name) + ' · ' + a.name,
-        })),
-    },
-    {
-      key: 'ticketId',
-      label: 'relatedTickets',
-      type: 'select',
-      options: tickets.map((tk) => ({
-        value: tk.id,
-        label: tk.ticketNo + ' · ' + tk.title,
-      })),
-    },
-  ];
-  // Keep the key stable for retries of an identical form; changing the payload gets a new key.
-  const [lastPayload, setLastPayload] = useState('');
-  return (
-    <ResourceForm
-      title={t('cop.newOperation')}
-      extra={
-        <label className="mt-4 block text-sm">
-          {t('cop.operationType')}
-          <select
-            aria-label={t('cop.operationType')}
-            className={input + ' mt-1'}
-            value={type}
-            onChange={(e) => setType(e.target.value)}
-          >
-            {types.map((v) => (
-              <option key={v} value={v}>
-                {t('cop.' + v)}
-              </option>
-            ))}
-          </select>
-        </label>
-      }
-      fields={fields}
-      initial={{ sparePartId: initialPart, quantity: 1 }}
-      onClose={onClose}
-      onSave={async (data) => {
-        const payload = JSON.stringify({ type, ...data });
-        let requestKey = key;
-        if (lastPayload && lastPayload !== payload) {
-          requestKey = requestId();
-          setKey(requestKey);
-        }
-        setLastPayload(payload);
-        await api.post('/inventory/operations', {
-          type,
-          ...data,
-          idempotencyKey: requestKey,
-        });
-        await qc.invalidateQueries({ queryKey: ['cop'] });
-      }}
-    />
   );
 }

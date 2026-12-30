@@ -43,6 +43,12 @@ export const BUSINESS_ADAPTERS = {
     write: 'organization:manage',
     path: '/organization',
   },
+  dictionary: {
+    model: 'copDictionaryItem',
+    read: 'platform:directory',
+    write: 'inventory:manage',
+    path: '/spare-parts',
+  },
 } as const;
 export type BusinessKind = keyof typeof BUSINESS_ADAPTERS;
 export interface BusinessRef {

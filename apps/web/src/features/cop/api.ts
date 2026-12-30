@@ -61,12 +61,49 @@ export interface Part extends Named {
   category: string | null;
   manufacturer: string | null;
   model: string | null;
+  partNumber: string | null;
+  compatibleModels: string | null;
+  trackingMode: 'BULK' | 'SERIALIZED';
   unit: string;
   minimumStock: number;
   description: string | null;
   active: boolean;
   totalQuantity: number;
   balances: Balance[];
+  unitCounts?: {
+    IN_STOCK: number;
+    INSTALLED: number;
+    FAULTY: number;
+    RMA_OUT: number;
+    SCRAPPED: number;
+  };
+}
+export interface SparePartUnit {
+  id: string;
+  sparePartId: string;
+  serialNumber: string;
+  status: 'IN_STOCK' | 'INSTALLED' | 'FAULTY' | 'RMA_OUT' | 'SCRAPPED';
+  warehouseId: string | null;
+  datacenterId: string | null;
+  assetId: string | null;
+  ticketId: string | null;
+  slotLocation: string | null;
+  purchaseDate: string | null;
+  warrantyUntil: string | null;
+  rmaNumber: string | null;
+  rmaVendor: string | null;
+  replacedBySerial: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  sparePart: Pick<
+    Part,
+    'id' | 'sku' | 'name' | 'category' | 'manufacturer' | 'model' | 'partNumber' | 'unit' | 'trackingMode'
+  >;
+  warehouse: Pick<Warehouse, 'id' | 'code' | 'name'> | null;
+  datacenter: Named | null;
+  asset: Pick<Asset, 'id' | 'code' | 'name'> | null;
+  ticket: { id: string; ticketNo: string; title: string } | null;
 }
 export interface StockOperation {
   id: string;
@@ -75,9 +112,13 @@ export interface StockOperation {
   actorName: string;
   createdAt: string;
   sparePart: Part;
+  datacenter: Named | null;
   asset: Pick<Asset, 'id' | 'code' | 'name'> | null;
   ticket: { id: string; ticketNo: string; title: string } | null;
   reversedBy: { id: string } | null;
+  unitIds: string[];
+  returnedFaultySerial: string | null;
+  rmaTicketNo: string | null;
   movements: {
     id: string;
     warehouse: Warehouse;
@@ -86,11 +127,35 @@ export interface StockOperation {
     after: number;
   }[];
 }
+export interface DictionaryItem {
+  id: string;
+  kind: 'category' | 'manufacturer' | 'model';
+  value: string;
+  label: string | null;
+  parentValue: string | null;
+  defaultTrackingMode: 'BULK' | 'SERIALIZED' | null;
+  sortOrder: number;
+  active: boolean;
+}
 export interface Options {
   users: (Named & { departmentId: string | null })[];
   departments: (Named & { active: boolean; parentId: string | null })[];
   datacenters: Named[];
   clusters: (Named & { datacenterId: string | null })[];
+  dictionaries?: {
+    categories: DictionaryItem[];
+    manufacturers: DictionaryItem[];
+    models: DictionaryItem[];
+  };
+}
+export function dictionaryOptions(items: DictionaryItem[] = []) {
+  return items.map((item) => ({
+    value: item.value,
+    label:
+      item.label && item.label !== item.value
+        ? `${item.value} — ${item.label}`
+        : item.value,
+  }));
 }
 export const useCopQuery = <T>(
   path: string,

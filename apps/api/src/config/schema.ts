@@ -266,10 +266,10 @@ const envSchema = z.object({
   ADMIN_NAME: text(),
   ADMIN_PASSWORD: text(),
 
-  NETBOX_API_BASE_URL: text().transform(
-    (value) => value ?? 'https://netbox.cloudcele.com',
-  ),
+  NETBOX_API_BASE_URL: text(),
+  NETBOX_URL: text(),
   NETBOX_API_TOKEN: text(),
+  NETBOX_TOKEN: text(),
 });
 
 /**
@@ -410,8 +410,11 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       password: value.ADMIN_PASSWORD,
     },
     netbox: {
-      baseUrl: value.NETBOX_API_BASE_URL,
-      token: value.NETBOX_API_TOKEN,
+      baseUrl:
+        value.NETBOX_API_BASE_URL ??
+        value.NETBOX_URL ??
+        'https://netbox.cloudcele.com',
+      token: value.NETBOX_API_TOKEN ?? value.NETBOX_TOKEN,
     },
   };
 }

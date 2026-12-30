@@ -30,14 +30,39 @@ export class AssetsService {
     return {
       status: query.status as AssetStatus | undefined,
       departmentId: query.departmentId || undefined,
+      datacenterId: query.datacenterId || undefined,
+      clusterId: query.clusterId || undefined,
+      ownership: query.ownership || undefined,
+      ...(query.category?.trim()
+        ? { category: { equals: query.category.trim(), mode: 'insensitive' } }
+        : {}),
+      ...(query.manufacturer?.trim()
+        ? {
+            manufacturer: {
+              equals: query.manufacturer.trim(),
+              mode: 'insensitive',
+            },
+          }
+        : {}),
+      ...(query.model?.trim()
+        ? { model: { contains: query.model.trim(), mode: 'insensitive' } }
+        : {}),
+      ...(query.registered === 'yes'
+        ? { code: { not: null } }
+        : query.registered === 'no'
+          ? { code: null }
+          : {}),
       ...(search
         ? {
             OR: [
               'code',
               'name',
               'serialNumber',
+              'manufacturer',
               'model',
               'location',
+              'rackName',
+              'ownerName',
               'category',
             ].map((key) => ({
               [key]: { contains: search, mode: 'insensitive' },
@@ -212,6 +237,35 @@ export class AssetsService {
       return after;
     });
   }
+  async remove(user: AuthUser, id: string) {
+    try {
+      return await serializable(this.db, async (tx) => {
+        const before = await tx.asset.findUnique({ where: { id } });
+        if (!before) throw new NotFoundException('资产不存在');
+        if (before.status === 'IN_USE') {
+          throw new BadRequestException(
+            '在用资产不能直接删除，请先变更状态或改为退役',
+          );
+        }
+        const [opCount, unitCount, ticketCount, fileCount] = await Promise.all([
+          tx.inventoryOperation.count({ where: { assetId: id } }),
+          tx.sparePartUnit.count({ where: { assetId: id } }),
+          tx.ticketAsset.count({ where: { assetId: id } }),
+          tx.businessAttachment.count({ where: { kind: 'asset', entityId: id } }),
+        ]);
+        if (opCount || unitCount || ticketCount || fileCount) {
+          throw new BadRequestException(
+            '该资产已有库存流水、备件安装、附件或工单关联，无法删除，请改为退役（RETIRED）',
+          );
+        }
+        await tx.asset.delete({ where: { id } });
+        await writeActivity(tx, user, 'asset', id, 'DELETE', before, null);
+        return { ok: true };
+      });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
   async export(query: AssetQuery) {
     const rows = await this.db.asset.findMany({
       where: this.where(query),
@@ -226,8 +280,11 @@ export class AssetsService {
         '资产编号',
         '名称',
         '分类',
+        '厂商',
+        '型号',
         '序列号',
         '状态',
+        '站点/机房',
         '部门',
         '责任人',
         '位置',
@@ -238,8 +295,11 @@ export class AssetsService {
         r.code,
         r.name,
         r.category,
+        r.manufacturer,
+        r.model,
         r.serialNumber,
         r.status,
+        r.datacenter?.name,
         r.department?.name,
         r.custodian?.name,
         r.location,

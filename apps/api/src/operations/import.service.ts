@@ -297,9 +297,12 @@ export class AssetImportService {
       )
         throw new ServiceUnavailableException('NetBox 返回了不允许的分页地址');
       let response: Response;
+      const authHeader = token.startsWith('nbt_')
+        ? 'Bearer ' + token
+        : 'Token ' + token;
       try {
         response = await fetch(next, {
-          headers: { Authorization: 'Token ' + token },
+          headers: { Authorization: authHeader },
           signal: AbortSignal.timeout(20000),
           redirect: 'error',
         });

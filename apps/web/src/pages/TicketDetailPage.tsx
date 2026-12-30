@@ -43,6 +43,7 @@ import { metadataLabel } from '../lib/metadata-labels';
 import { collectPreviewImages, previewImageFromTarget, type PreviewImage } from '../lib/image-preview';
 import ImageLightbox from '../components/ImageLightbox';
 import TicketWorkflowActions from '../components/TicketWorkflowActions';
+import TicketSparesCard from '../features/cop/TicketSparesCard';
 
 export default function TicketDetailPage() {
   const { t } = useTranslation();
@@ -772,6 +773,9 @@ export default function TicketDetailPage() {
               </p>
             )}
           </div>
+
+          {/* 备件领用与以好换坏 */}
+          <TicketSparesCard ticket={ticket} />
 
           {/* 操作历史 */}
           <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4">

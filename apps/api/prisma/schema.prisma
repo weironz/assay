@@ -293,11 +293,13 @@ model Category {
 // ============ IDC 资产定位：机房 / 集群 ============
 // 做成表而不是写死在前端：机房和集群会随业务扩，加一个不该要一次发版。
 model Datacenter {
-  id       String    @id @default(cuid())
-  name     String    @unique
-  clusters Cluster[]
-  assets   Asset[]
-  tickets  Ticket[]
+  id                  String               @id @default(cuid())
+  name                String               @unique
+  clusters            Cluster[]
+  assets              Asset[]
+  tickets             Ticket[]
+  inventoryOperations InventoryOperation[]
+  sparePartUnits      SparePartUnit[]
 
   @@map("datacenters")
 }
@@ -395,6 +397,7 @@ model Ticket {
   shares              TicketShare[]
   assets              TicketAsset[]
   inventoryOperations InventoryOperation[]
+  sparePartUnits      SparePartUnit[]
 
   @@index([status])
   @@index([assigneeId])
@@ -613,6 +616,19 @@ enum InventoryOperationType {
   REVERSAL
 }
 
+enum SparePartTrackingMode {
+  BULK
+  SERIALIZED
+}
+
+enum SparePartUnitStatus {
+  IN_STOCK
+  INSTALLED
+  FAULTY
+  RMA_OUT
+  SCRAPPED
+}
+
 model Department {
   id         String       @id @default(cuid())
   name       String       @unique
@@ -665,6 +681,7 @@ model Asset {
   cluster        Cluster?             @relation(fields: [clusterId], references: [id], onDelete: Restrict)
   tickets        TicketAsset[]
   operations     InventoryOperation[]
+  sparePartUnits SparePartUnit[]
 
   @@unique([sourceSystem, sourceRecordId])
   @@index([status, departmentId])
@@ -685,23 +702,28 @@ model TicketAsset {
 }
 
 model SparePart {
-  id           String               @id @default(cuid())
-  sku          String               @unique
-  name         String
-  category     String?
-  manufacturer String?
-  model        String?
-  unit         String               @default("件")
-  minimumStock Int                  @default(0)
-  description  String?
-  active       Boolean              @default(true)
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
-  balances     StockBalance[]
-  movements    StockMovement[]
-  operations   InventoryOperation[]
+  id               String                @id @default(cuid())
+  sku              String                @unique
+  name             String
+  category         String?
+  manufacturer     String?
+  model            String?
+  partNumber       String?
+  compatibleModels String?
+  trackingMode     SparePartTrackingMode @default(BULK)
+  unit             String                @default("件")
+  minimumStock     Int                   @default(0)
+  description      String?
+  active           Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  balances         StockBalance[]
+  movements        StockMovement[]
+  operations       InventoryOperation[]
+  units            SparePartUnit[]
 
   @@index([active, category])
+  @@index([manufacturer, model])
   @@map("spare_parts")
 }
 
@@ -717,6 +739,7 @@ model Warehouse {
   department   Department?     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   balances     StockBalance[]
   movements    StockMovement[]
+  units        SparePartUnit[]
 
   @@map("warehouses")
 }
@@ -734,29 +757,84 @@ model StockBalance {
 }
 
 model InventoryOperation {
-  id             String                 @id @default(cuid())
-  type           InventoryOperationType
-  sparePartId    String
-  actorId        String
-  actorName      String
-  idempotencyKey String                 @unique
-  requestHash    String
-  reason         String
-  ticketId       String?
-  assetId        String?
-  reversesId     String?                @unique
-  createdAt      DateTime               @default(now())
-  sparePart      SparePart              @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
-  actor          User                   @relation(fields: [actorId], references: [id], onDelete: Restrict)
-  ticket         Ticket?                @relation(fields: [ticketId], references: [id], onDelete: SetNull)
-  asset          Asset?                 @relation(fields: [assetId], references: [id], onDelete: Restrict)
-  reverses       InventoryOperation?    @relation("InventoryReversal", fields: [reversesId], references: [id], onDelete: Restrict)
-  reversedBy     InventoryOperation?    @relation("InventoryReversal")
-  movements      StockMovement[]
+  id                   String                 @id @default(cuid())
+  type                 InventoryOperationType
+  sparePartId          String
+  actorId              String
+  actorName            String
+  idempotencyKey       String                 @unique
+  requestHash          String
+  reason               String
+  datacenterId         String?
+  ticketId             String?
+  assetId              String?
+  reversesId           String?                @unique
+  unitIds              String[]               @default([])
+  returnedFaultySerial String?
+  rmaTicketNo          String?
+  createdAt            DateTime               @default(now())
+  sparePart            SparePart              @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
+  actor                User                   @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  datacenter           Datacenter?            @relation(fields: [datacenterId], references: [id], onDelete: SetNull)
+  ticket               Ticket?                @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  asset                Asset?                 @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  reverses             InventoryOperation?    @relation("InventoryReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy           InventoryOperation?    @relation("InventoryReversal")
+  movements            StockMovement[]
 
   @@index([sparePartId, createdAt])
   @@index([assetId])
+  @@index([datacenterId])
   @@map("inventory_operations")
+}
+
+model SparePartUnit {
+  id               String              @id @default(cuid())
+  sparePartId      String
+  serialNumber     String              @unique
+  status           SparePartUnitStatus @default(IN_STOCK)
+  warehouseId      String?
+  datacenterId     String?
+  assetId          String?
+  ticketId         String?
+  slotLocation     String?
+  purchaseDate     DateTime?
+  warrantyUntil    DateTime?
+  rmaNumber        String?
+  rmaVendor        String?
+  replacedBySerial String?
+  notes            String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  sparePart        SparePart           @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
+  warehouse        Warehouse?          @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  datacenter       Datacenter?         @relation(fields: [datacenterId], references: [id], onDelete: SetNull)
+  asset            Asset?              @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  ticket           Ticket?             @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+
+  @@index([sparePartId, status])
+  @@index([warehouseId, status])
+  @@index([assetId])
+  @@index([datacenterId])
+  @@index([ticketId])
+  @@map("spare_part_units")
+}
+
+model CopDictionaryItem {
+  id                  String                 @id @default(cuid())
+  kind                String
+  value               String
+  label               String?
+  parentValue         String?
+  defaultTrackingMode SparePartTrackingMode?
+  sortOrder           Int                    @default(0)
+  active              Boolean                @default(true)
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  @@unique([kind, value])
+  @@index([kind, active, sortOrder])
+  @@map("cop_dictionary_items")
 }
 
 model StockMovement {

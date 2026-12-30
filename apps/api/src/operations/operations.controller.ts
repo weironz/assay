@@ -2,6 +2,7 @@ import { AssetImportService } from './import.service';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -28,11 +29,14 @@ import {
   AssetInput,
   AssetQuery,
   DepartmentInput,
+  DictionaryItemInput,
   InventoryInput,
   InventoryQuery,
   MembershipInput,
-  PageQuery,
   PartInput,
+  PartQuery,
+  SparePartUnitQuery,
+  SparePartUnitRmaInput,
   WarehouseInput,
 } from './dto';
 const attachmentUpload = createAttachmentUploadOptions();
@@ -56,6 +60,33 @@ export class OperationsController {
   }
   @Get('platform/options') @RequirePermissions('platform:directory') options() {
     return this.platform.options();
+  }
+  @Get('platform/dictionaries')
+  @RequirePermissions('platform:directory')
+  dictionaries() {
+    return this.platform.dictionaries();
+  }
+  @Post('platform/dictionaries')
+  @RequirePermissions('inventory:manage')
+  createDictionaryItem(
+    @CurrentUser() u: AuthUser,
+    @Body() d: DictionaryItemInput,
+  ) {
+    return this.platform.saveDictionaryItem(u, d);
+  }
+  @Put('platform/dictionaries/:id')
+  @RequirePermissions('inventory:manage')
+  updateDictionaryItem(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+    @Body() d: DictionaryItemInput,
+  ) {
+    return this.platform.saveDictionaryItem(u, d, id);
+  }
+  @Delete('platform/dictionaries/:id')
+  @RequirePermissions('inventory:manage')
+  deleteDictionaryItem(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.platform.deleteDictionaryItem(u, id);
   }
   @Get('departments') @RequirePermissions('organization:manage') departments() {
     return this.platform.departments();
@@ -138,8 +169,14 @@ export class OperationsController {
   ) {
     return this.assets.register(u, id);
   }
+  @Delete('assets/:id') @RequirePermissions('asset:manage') deleteAsset(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.assets.remove(u, id);
+  }
   @Get('spare-parts') @RequirePermissions('inventory:read') parts(
-    @Query() q: PageQuery,
+    @Query() q: PartQuery,
   ) {
     return this.inventory.parts(q);
   }
@@ -160,6 +197,27 @@ export class OperationsController {
     @Body() d: PartInput,
   ) {
     return this.inventory.savePart(u, d, id);
+  }
+  @Delete('spare-parts/:id') @RequirePermissions('inventory:manage') deletePart(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.inventory.removePart(u, id);
+  }
+  @Get('spare-part-units') @RequirePermissions('inventory:read') units(
+    @CurrentUser() u: AuthUser,
+    @Query() q: SparePartUnitQuery,
+  ) {
+    return this.inventory.units(u, q);
+  }
+  @Patch('spare-part-units/:id/rma')
+  @RequirePermissions('inventory:manage')
+  rmaUnit(
+    @CurrentUser() u: AuthUser,
+    @Param('id') id: string,
+    @Body() d: SparePartUnitRmaInput,
+  ) {
+    return this.inventory.rmaUnit(u, id, d);
   }
   @Get('warehouses') @RequirePermissions('inventory:read') warehouses() {
     return this.inventory.warehouses();

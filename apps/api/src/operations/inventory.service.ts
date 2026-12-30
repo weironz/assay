@@ -4,16 +4,23 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InventoryOperationType, Prisma } from '@prisma/client';
-import { createHash } from 'crypto';
+import {
+  InventoryOperationType,
+  Prisma,
+  SparePartTrackingMode,
+  SparePartUnitStatus,
+} from '@prisma/client';
+import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser } from '../auth/auth.types';
 import { csv, databaseError, serializable, writeActivity } from './business';
 import {
   InventoryInput,
   InventoryQuery,
-  PageQuery,
   PartInput,
+  PartQuery,
+  SparePartUnitQuery,
+  SparePartUnitRmaInput,
   WarehouseInput,
 } from './dto';
 import { PlatformService } from './platform.service';
@@ -21,6 +28,7 @@ import { canViewTicket } from '../tickets/visibility';
 
 const operationInclude = {
   sparePart: true,
+  datacenter: { select: { id: true, name: true } },
   movements: { include: { warehouse: true } },
   asset: { select: { id: true, code: true, name: true } },
   reversedBy: { select: { id: true } },
@@ -35,21 +43,159 @@ const operationInclude = {
     },
   },
 } as const;
+
+const unitInclude = {
+  sparePart: {
+    select: {
+      id: true,
+      sku: true,
+      name: true,
+      category: true,
+      manufacturer: true,
+      model: true,
+      partNumber: true,
+      unit: true,
+      trackingMode: true,
+    },
+  },
+  warehouse: { select: { id: true, code: true, name: true } },
+  datacenter: { select: { id: true, name: true } },
+  asset: { select: { id: true, code: true, name: true } },
+  ticket: {
+    select: {
+      id: true,
+      ticketNo: true,
+      title: true,
+      requesterId: true,
+      assigneeId: true,
+      participants: { select: { userId: true } },
+    },
+  },
+} as const;
+
+const EMPTY_UNIT_COUNTS = {
+  IN_STOCK: 0,
+  INSTALLED: 0,
+  FAULTY: 0,
+  RMA_OUT: 0,
+  SCRAPPED: 0,
+};
+
 @Injectable()
 export class InventoryService {
   constructor(
     private readonly db: PrismaService,
     private readonly platform: PlatformService,
   ) {}
-  async parts(query: PageQuery) {
+
+  private partWhere(query: PartQuery): Prisma.SparePartWhereInput {
     const search = query.search?.trim();
-    const where: Prisma.SparePartWhereInput = search
-      ? {
-          OR: ['sku', 'name', 'model', 'category'].map((key) => ({
-            [key]: { contains: search, mode: 'insensitive' },
-          })),
-        }
-      : {};
+    return {
+      ...(query.category?.trim()
+        ? { category: { equals: query.category.trim(), mode: 'insensitive' } }
+        : {}),
+      ...(query.manufacturer?.trim()
+        ? {
+            manufacturer: {
+              equals: query.manufacturer.trim(),
+              mode: 'insensitive',
+            },
+          }
+        : {}),
+      ...(query.model?.trim()
+        ? {
+            OR: [
+              { model: { contains: query.model.trim(), mode: 'insensitive' } },
+              {
+                compatibleModels: {
+                  contains: query.model.trim(),
+                  mode: 'insensitive',
+                },
+              },
+            ],
+          }
+        : {}),
+      ...(query.trackingMode
+        ? { trackingMode: query.trackingMode as SparePartTrackingMode }
+        : {}),
+      ...(query.active === 'true'
+        ? { active: true }
+        : query.active === 'false'
+          ? { active: false }
+          : {}),
+      ...(query.warehouseId
+        ? {
+            balances: {
+              some: { warehouseId: query.warehouseId, quantity: { gt: 0 } },
+            },
+          }
+        : {}),
+      ...(search
+        ? {
+            AND: [
+              {
+                OR: [
+                  'sku',
+                  'name',
+                  'model',
+                  'manufacturer',
+                  'category',
+                  'partNumber',
+                  'compatibleModels',
+                ].map((key) => ({
+                  [key]: { contains: search, mode: 'insensitive' },
+                })),
+              },
+            ],
+          }
+        : {}),
+    };
+  }
+
+  private async attachUnitCounts<T extends { id: string }>(items: T[]) {
+    if (!items.length) return new Map<string, typeof EMPTY_UNIT_COUNTS>();
+    const grouped = await this.db.sparePartUnit.groupBy({
+      by: ['sparePartId', 'status'],
+      where: { sparePartId: { in: items.map((i) => i.id) } },
+      _count: { _all: true },
+    });
+    const map = new Map<string, typeof EMPTY_UNIT_COUNTS>();
+    for (const row of grouped) {
+      const counts = map.get(row.sparePartId) ?? { ...EMPTY_UNIT_COUNTS };
+      counts[row.status] = row._count._all;
+      map.set(row.sparePartId, counts);
+    }
+    return map;
+  }
+
+  async parts(query: PartQuery) {
+    const where = this.partWhere(query);
+    if (query.lowStock === 'true') {
+      where.active = true;
+      const all = await this.db.sparePart.findMany({
+        where,
+        include: { balances: { include: { warehouse: true } } },
+        orderBy: { sku: 'asc' },
+      });
+      const filtered = all
+        .map((p) => ({
+          ...p,
+          totalQuantity: p.balances.reduce((sum, b) => sum + b.quantity, 0),
+        }))
+        .filter((p) => p.totalQuantity < p.minimumStock);
+      const start = (query.page - 1) * query.pageSize;
+      const pageItems = filtered.slice(start, start + query.pageSize);
+      const unitCounts = await this.attachUnitCounts(pageItems);
+      return {
+        items: pageItems.map((p) => ({
+          ...p,
+          unitCounts: unitCounts.get(p.id) ?? { ...EMPTY_UNIT_COUNTS },
+        })),
+        total: filtered.length,
+        page: query.page,
+        pageSize: query.pageSize,
+      };
+    }
     const [items, total] = await Promise.all([
       this.db.sparePart.findMany({
         where,
@@ -60,27 +206,33 @@ export class InventoryService {
       }),
       this.db.sparePart.count({ where }),
     ]);
+    const unitCounts = await this.attachUnitCounts(items);
     return {
       items: items.map((p) => ({
         ...p,
         totalQuantity: p.balances.reduce((sum, b) => sum + b.quantity, 0),
+        unitCounts: unitCounts.get(p.id) ?? { ...EMPTY_UNIT_COUNTS },
       })),
       total,
       page: query.page,
       pageSize: query.pageSize,
     };
   }
+
   async part(id: string) {
     const part = await this.db.sparePart.findUnique({
       where: { id },
       include: { balances: { include: { warehouse: true } } },
     });
     if (!part) throw new NotFoundException('备件不存在');
+    const unitCounts = await this.attachUnitCounts([part]);
     return {
       ...part,
       totalQuantity: part.balances.reduce((sum, b) => sum + b.quantity, 0),
+      unitCounts: unitCounts.get(part.id) ?? { ...EMPTY_UNIT_COUNTS },
     };
   }
+
   async savePart(user: AuthUser, dto: PartInput, id?: string) {
     try {
       return await serializable(this.db, async (tx) => {
@@ -94,18 +246,73 @@ export class InventoryService {
           (await tx.stockBalance.count({
             where: { sparePartId: id, quantity: { gt: 0 } },
           }))
-        )
+        ) {
           throw new BadRequestException('请先清空此备件的库存再停用');
+        }
+
+        let sku = dto.sku?.trim().toUpperCase();
+        if (!sku) {
+          if (before) {
+            sku = before.sku;
+          } else {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(73020261013::bigint)`;
+            const rows = await tx.$queryRaw<
+              { number: bigint }[]
+            >`SELECT nextval('spare_part_number_sequence') AS number`;
+            sku = 'SP-' + String(rows[0].number).padStart(6, '0');
+          }
+        } else if (!before && /^SP-\d{6,9}$/.test(sku)) {
+          const number = Number(sku.slice(3));
+          if (number >= 1) {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(73020261013::bigint)`;
+            await tx.$executeRaw`SELECT setval('spare_part_number_sequence', GREATEST((SELECT last_value FROM spare_part_number_sequence), ${number}::bigint), true)`;
+          }
+        }
+
+        const category = dto.category?.trim() || null;
+        let trackingMode: SparePartTrackingMode =
+          (dto.trackingMode as SparePartTrackingMode) ??
+          before?.trackingMode ??
+          'BULK';
+        if (!before && !dto.trackingMode && category) {
+          const dictCat = await tx.copDictionaryItem.findFirst({
+            where: {
+              kind: 'category',
+              value: { equals: category, mode: 'insensitive' },
+              active: true,
+            },
+          });
+          if (dictCat?.defaultTrackingMode) {
+            trackingMode = dictCat.defaultTrackingMode;
+          }
+        }
+        if (before && before.trackingMode !== trackingMode) {
+          const [unitCount, balanceCount] = await Promise.all([
+            tx.sparePartUnit.count({ where: { sparePartId: id } }),
+            tx.stockBalance.count({
+              where: { sparePartId: id, quantity: { gt: 0 } },
+            }),
+          ]);
+          if (unitCount > 0 || balanceCount > 0) {
+            throw new BadRequestException(
+              '该备件已有库存或单件 SN 记录，不可切换追踪模式',
+            );
+          }
+        }
+
         const data = {
-          sku: dto.sku.trim().toUpperCase(),
+          sku,
           name: dto.name.trim(),
           unit: dto.unit.trim(),
           minimumStock: dto.minimumStock,
-          category: dto.category?.trim() || null,
+          category,
           manufacturer: dto.manufacturer?.trim() || null,
           model: dto.model?.trim() || null,
+          partNumber: dto.partNumber?.trim() || null,
+          compatibleModels: dto.compatibleModels?.trim() || null,
+          trackingMode,
           description: dto.description?.trim() || null,
-          active: dto.active ?? true,
+          active: dto.active ?? before?.active ?? true,
         };
         if (!data.name || !data.unit)
           throw new BadRequestException('名称和单位不能为空');
@@ -127,12 +334,46 @@ export class InventoryService {
       databaseError(error);
     }
   }
+
+  async removePart(user: AuthUser, id: string) {
+    try {
+      return await serializable(this.db, async (tx) => {
+        const before = await tx.sparePart.findUnique({ where: { id } });
+        if (!before) throw new NotFoundException('备件不存在');
+        const [nonZeroBalances, opCount, moveCount, unitCount, fileCount] =
+          await Promise.all([
+            tx.stockBalance.count({
+              where: { sparePartId: id, quantity: { gt: 0 } },
+            }),
+            tx.inventoryOperation.count({ where: { sparePartId: id } }),
+            tx.stockMovement.count({ where: { sparePartId: id } }),
+            tx.sparePartUnit.count({ where: { sparePartId: id } }),
+            tx.businessAttachment.count({
+              where: { kind: 'spare_part', entityId: id },
+            }),
+          ]);
+        if (nonZeroBalances || opCount || moveCount || unitCount || fileCount) {
+          throw new BadRequestException(
+            '该备件已有库存、单件 SN、附件或操作流水记录，无法物理删除，请清空库存后停用',
+          );
+        }
+        await tx.stockBalance.deleteMany({ where: { sparePartId: id } });
+        await tx.sparePart.delete({ where: { id } });
+        await writeActivity(tx, user, 'spare_part', id, 'DELETE', before, null);
+        return { ok: true };
+      });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+
   warehouses() {
     return this.db.warehouse.findMany({
       include: { department: true },
       orderBy: { code: 'asc' },
     });
   }
+
   async saveWarehouse(user: AuthUser, dto: WarehouseInput, id?: string) {
     try {
       return await serializable(this.db, async (tx) => {
@@ -181,35 +422,65 @@ export class InventoryService {
       databaseError(error);
     }
   }
-  private visibleOperation(user: AuthUser, operation: any) {
-    const t = operation.ticket;
+
+  private visibleTicketField(user: AuthUser, ticket: any) {
     const visible =
-      t &&
+      ticket &&
       user.permissions.includes('ticket:read') &&
-      canViewTicket(user, t);
+      canViewTicket(user, ticket);
+    return {
+      ticketId: visible ? ticket.id : null,
+      ticket: visible
+        ? { id: ticket.id, ticketNo: ticket.ticketNo, title: ticket.title }
+        : null,
+    };
+  }
+
+  private visibleOperation(user: AuthUser, operation: any) {
     return {
       ...operation,
-      ticketId: visible ? t.id : null,
-      ticket: visible
-        ? { id: t.id, ticketNo: t.ticketNo, title: t.title }
-        : null,
+      ...this.visibleTicketField(user, operation.ticket),
       requestHash: undefined,
       idempotencyKey: undefined,
     };
   }
+
+  private visibleUnit(user: AuthUser, unit: any) {
+    return {
+      ...unit,
+      ...this.visibleTicketField(user, unit.ticket),
+    };
+  }
+
   private where(q: InventoryQuery): Prisma.InventoryOperationWhereInput {
+    const search = q.search?.trim();
     return {
       sparePartId: q.sparePartId || undefined,
       assetId: q.assetId || undefined,
       ticketId: q.ticketId || undefined,
+      datacenterId: q.datacenterId || undefined,
+      type: q.type ? (q.type as InventoryOperationType) : undefined,
       ...(q.warehouseId
         ? { movements: { some: { warehouseId: q.warehouseId } } }
         : {}),
-      ...(q.search?.trim()
-        ? { reason: { contains: q.search.trim(), mode: 'insensitive' } }
+      ...(search
+        ? {
+            OR: [
+              { reason: { contains: search, mode: 'insensitive' } },
+              {
+                returnedFaultySerial: { contains: search, mode: 'insensitive' },
+              },
+              { rmaTicketNo: { contains: search, mode: 'insensitive' } },
+              { sparePart: { sku: { contains: search, mode: 'insensitive' } } },
+              {
+                sparePart: { name: { contains: search, mode: 'insensitive' } },
+              },
+            ],
+          }
         : {}),
     };
   }
+
   async operations(user: AuthUser, q: InventoryQuery) {
     // Filtering by an inaccessible ticket must not become a lookup side channel.
     if (q.ticketId) await this.platform.ticket(user, q.ticketId);
@@ -231,6 +502,7 @@ export class InventoryService {
       pageSize: q.pageSize,
     };
   }
+
   async balances(q: InventoryQuery) {
     const where: Prisma.StockBalanceWhereInput = {
       warehouseId: q.warehouseId || undefined,
@@ -258,9 +530,83 @@ export class InventoryService {
     ]);
     return { items, total, page: q.page, pageSize: q.pageSize };
   }
+
+  async units(user: AuthUser, q: SparePartUnitQuery) {
+    if (q.ticketId) await this.platform.ticket(user, q.ticketId);
+    const search = q.search?.trim();
+    const where: Prisma.SparePartUnitWhereInput = {
+      sparePartId: q.sparePartId || undefined,
+      warehouseId: q.warehouseId || undefined,
+      datacenterId: q.datacenterId || undefined,
+      assetId: q.assetId || undefined,
+      ticketId: q.ticketId || undefined,
+      status: q.status ? (q.status as SparePartUnitStatus) : undefined,
+      ...(search
+        ? {
+            OR: [
+              { serialNumber: { contains: search, mode: 'insensitive' } },
+              { rmaNumber: { contains: search, mode: 'insensitive' } },
+              { rmaVendor: { contains: search, mode: 'insensitive' } },
+              { slotLocation: { contains: search, mode: 'insensitive' } },
+              { replacedBySerial: { contains: search, mode: 'insensitive' } },
+              { sparePart: { sku: { contains: search, mode: 'insensitive' } } },
+              {
+                sparePart: { name: { contains: search, mode: 'insensitive' } },
+              },
+            ],
+          }
+        : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.db.sparePartUnit.findMany({
+        where,
+        include: unitInclude,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+      this.db.sparePartUnit.count({ where }),
+    ]);
+    return {
+      items: items.map((u) => this.visibleUnit(user, u)),
+      total,
+      page: q.page,
+      pageSize: q.pageSize,
+    };
+  }
+
+  private normalizeSerials(values?: string[]): string[] {
+    if (!values?.length) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of values) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toUpperCase();
+      if (seen.has(key)) {
+        throw new BadRequestException(`存在重复的序列号（SN）：${cleaned}`);
+      }
+      seen.add(key);
+      out.push(cleaned);
+    }
+    return out;
+  }
+
+  private normalizeIds(values?: string[]): string[] {
+    if (!values?.length) return [];
+    const out = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
+    return out;
+  }
+
   async post(user: AuthUser, dto: InventoryInput) {
     const reason = dto.reason.trim();
     if (!reason) throw new BadRequestException('必须填写业务原因');
+    const serialNumbers = this.normalizeSerials(dto.serialNumbers);
+    const unitIds = this.normalizeIds(dto.unitIds);
+    const returnedFaultySerial = dto.returnedFaultySerial?.trim() || null;
+    const slotLocation = dto.slotLocation?.trim() || null;
+    const notes = dto.notes?.trim() || null;
+
     // Canonical normalized payload makes idempotency stable regardless of object key order.
     const request = {
       actorId: user.id,
@@ -268,11 +614,19 @@ export class InventoryService {
       sparePartId: dto.sparePartId || null,
       warehouseId: dto.warehouseId || null,
       destinationWarehouseId: dto.destinationWarehouseId || null,
+      datacenterId: dto.datacenterId || null,
       quantity: dto.quantity ?? null,
       reason,
       ticketId: dto.ticketId || null,
       assetId: dto.assetId || null,
       reversesId: dto.reversesId || null,
+      serialNumbers,
+      unitIds,
+      slotLocation,
+      returnedFaultySerial,
+      purchaseDate: dto.purchaseDate || null,
+      warrantyUntil: dto.warrantyUntil || null,
+      notes,
     };
     const hash = createHash('sha256')
       .update(JSON.stringify(request))
@@ -314,31 +668,90 @@ export class InventoryService {
           );
         if (dto.type !== 'REVERSAL' && dto.reversesId)
           throw new BadRequestException('仅冲销操作可指定原操作');
+
         const sparePartId = original?.sparePartId || dto.sparePartId;
         const part = sparePartId
           ? await tx.sparePart.findUnique({ where: { id: sparePartId } })
           : null;
         if (!part || !part.active)
           throw new BadRequestException('备件不存在或已停用');
-        const ticketId = original?.ticketId || dto.ticketId || null,
-          assetId = original?.assetId || dto.assetId || null;
-        if (ticketId && !original)
-          await this.platform.ticket(user, ticketId, tx);
+
+        const ticketId = original?.ticketId || dto.ticketId || null;
+        const assetId = original?.assetId || dto.assetId || null;
+        const ticket =
+          ticketId && !original
+            ? await this.platform.ticket(user, ticketId, tx)
+            : null;
+        const asset = assetId
+          ? await tx.asset.findUnique({ where: { id: assetId } })
+          : null;
         if (assetId) {
-          const asset = await tx.asset.findUnique({ where: { id: assetId } });
           if (!asset || (dto.type === 'ISSUE' && asset.status === 'RETIRED'))
             throw new BadRequestException('资产不存在，或退役资产不能领用备件');
         }
+
+        const datacenterId =
+          original?.datacenterId ||
+          dto.datacenterId ||
+          asset?.datacenterId ||
+          ticket?.datacenterId ||
+          null;
+        if (datacenterId) {
+          const dc = await tx.datacenter.findUnique({
+            where: { id: datacenterId },
+          });
+          if (!dc) throw new BadRequestException('目标站点/机房不存在');
+        }
+
+        const isSerialized = part.trackingMode === 'SERIALIZED';
+        let effectiveQuantity = dto.quantity;
+        let operatedUnitIds: string[] = [];
+        let singleIssuedSerial: string | null = null;
+
+        if (!original && isSerialized) {
+          if (dto.type === 'ADJUST') {
+            throw new BadRequestException(
+              '按 SN 追踪的备件不支持直接盘点改数，请使用入库、出库、退库或单件 RMA 操作',
+            );
+          }
+          if (dto.type === 'RECEIVE') {
+            if (!serialNumbers.length) {
+              throw new BadRequestException(
+                '按 SN 追踪的备件入库必须填写至少一个序列号（SN）',
+              );
+            }
+            if (
+              effectiveQuantity != null &&
+              effectiveQuantity !== serialNumbers.length
+            ) {
+              throw new BadRequestException(
+                '入库数量必须与填写的序列号（SN）数量一致',
+              );
+            }
+            effectiveQuantity = serialNumbers.length;
+          } else {
+            if (!unitIds.length) {
+              throw new BadRequestException(
+                '按 SN 追踪的备件操作必须选择具体的单件 SN',
+              );
+            }
+            if (effectiveQuantity != null && effectiveQuantity !== unitIds.length) {
+              throw new BadRequestException('数量必须与所选单件 SN 数量一致');
+            }
+            effectiveQuantity = unitIds.length;
+          }
+        }
+
         let changes: { warehouseId: string; delta: number }[] = [];
-        if (original)
+        if (original) {
           changes = original.movements.map((m) => ({
             warehouseId: m.warehouseId,
             delta: -m.delta,
           }));
-        else {
-          if (!dto.warehouseId || !Number.isInteger(dto.quantity))
+        } else {
+          if (!dto.warehouseId || !Number.isInteger(effectiveQuantity))
             throw new BadRequestException('必须指定仓库和整数数量');
-          const quantity = dto.quantity!;
+          const quantity = effectiveQuantity!;
           if (dto.type !== 'ADJUST' && quantity < 1)
             throw new BadRequestException('数量必须大于零');
           if (dto.type === 'TRANSFER') {
@@ -364,16 +777,246 @@ export class InventoryService {
             if (!delta)
               throw new BadRequestException('盘点数量与账面一致，无需调整');
             changes = [{ warehouseId: dto.warehouseId, delta }];
-          } else
+          } else {
             changes = [
               {
                 warehouseId: dto.warehouseId,
                 delta: dto.type === 'ISSUE' ? -quantity : quantity,
               },
             ];
+          }
         }
-        // Stable order reduces deadlocks when simultaneous transfers reverse direction.
+
+        // Validate warehouses & mutate units inside the same serializable transaction.
         changes.sort((a, b) => a.warehouseId.localeCompare(b.warehouseId));
+        for (const change of changes) {
+          if (
+            !(await tx.warehouse.findFirst({
+              where: { id: change.warehouseId, active: true },
+            }))
+          )
+            throw new BadRequestException('仓库不存在或已停用');
+        }
+
+        if (original && original.unitIds.length > 0) {
+          const origUnits = await tx.sparePartUnit.findMany({
+            where: { id: { in: original.unitIds } },
+          });
+          if (origUnits.length !== original.unitIds.length) {
+            throw new BadRequestException('原单关联的部分单件 SN 已不存在，无法冲销');
+          }
+          if (original.type === 'RECEIVE') {
+            const recvWh = original.movements[0]?.warehouseId;
+            if (
+              origUnits.some(
+                (u) => u.status !== 'IN_STOCK' || u.warehouseId !== recvWh,
+              )
+            ) {
+              throw new BadRequestException(
+                '原入库单的部分单件 SN 已被领用或调拨，无法冲销',
+              );
+            }
+            await tx.sparePartUnit.deleteMany({
+              where: { id: { in: original.unitIds } },
+            });
+          } else if (original.type === 'ISSUE') {
+            const issueWh = original.movements[0]?.warehouseId;
+            if (origUnits.some((u) => u.status !== 'INSTALLED')) {
+              throw new BadRequestException(
+                '原出库单的部分单件 SN 状态已变更（如进入 RMA），无法冲销',
+              );
+            }
+            await tx.sparePartUnit.updateMany({
+              where: { id: { in: original.unitIds } },
+              data: {
+                status: 'IN_STOCK',
+                warehouseId: issueWh,
+                datacenterId: null,
+                assetId: null,
+                ticketId: null,
+                slotLocation: null,
+              },
+            });
+          } else if (original.type === 'TRANSFER') {
+            const srcWh = original.movements.find((m) => m.delta < 0)?.warehouseId;
+            const dstWh = original.movements.find((m) => m.delta > 0)?.warehouseId;
+            if (
+              origUnits.some(
+                (u) => u.status !== 'IN_STOCK' || u.warehouseId !== dstWh,
+              )
+            ) {
+              throw new BadRequestException(
+                '原调拨单的部分单件 SN 状态已变化，无法冲销',
+              );
+            }
+            await tx.sparePartUnit.updateMany({
+              where: { id: { in: original.unitIds } },
+              data: { warehouseId: srcWh },
+            });
+          } else {
+            throw new BadRequestException(
+              '按 SN 追踪的退库单不支持直接冲销，请使用出库或单件状态调整',
+            );
+          }
+          operatedUnitIds = [...original.unitIds];
+        } else if (!original && isSerialized) {
+          if (dto.type === 'RECEIVE') {
+            const existingUnits = await tx.sparePartUnit.findMany({
+              where: { serialNumber: { in: serialNumbers } },
+              select: { serialNumber: true },
+            });
+            if (existingUnits.length) {
+              throw new ConflictException(
+                `以下序列号（SN）已存在：${existingUnits.map((u) => u.serialNumber).join(', ')}`,
+              );
+            }
+            const createdUnits = await Promise.all(
+              serialNumbers.map((sn) =>
+                tx.sparePartUnit.create({
+                  data: {
+                    sparePartId: part.id,
+                    serialNumber: sn,
+                    status: 'IN_STOCK',
+                    warehouseId: dto.warehouseId!,
+                    purchaseDate: dto.purchaseDate
+                      ? new Date(dto.purchaseDate)
+                      : null,
+                    warrantyUntil: dto.warrantyUntil
+                      ? new Date(dto.warrantyUntil)
+                      : null,
+                    notes,
+                  },
+                }),
+              ),
+            );
+            operatedUnitIds = createdUnits.map((u) => u.id);
+          } else {
+            const selected = await tx.sparePartUnit.findMany({
+              where: { id: { in: unitIds } },
+            });
+            if (selected.length !== unitIds.length) {
+              throw new BadRequestException('部分所选单件 SN 不存在');
+            }
+            if (selected.some((u) => u.sparePartId !== part.id)) {
+              throw new BadRequestException('所选单件 SN 与当前备件 SKU 不匹配');
+            }
+            if (dto.type === 'ISSUE') {
+              if (
+                selected.some(
+                  (u) =>
+                    u.status !== 'IN_STOCK' || u.warehouseId !== dto.warehouseId,
+                )
+              ) {
+                throw new BadRequestException(
+                  '所选单件 SN 必须在指定仓库中且为在库可用状态',
+                );
+              }
+              await tx.sparePartUnit.updateMany({
+                where: { id: { in: unitIds } },
+                data: {
+                  status: 'INSTALLED',
+                  warehouseId: null,
+                  datacenterId,
+                  assetId,
+                  ticketId,
+                  slotLocation,
+                  ...(notes ? { notes } : {}),
+                },
+              });
+              if (selected.length === 1) {
+                singleIssuedSerial = selected[0].serialNumber;
+              }
+            } else if (dto.type === 'TRANSFER') {
+              if (
+                selected.some(
+                  (u) =>
+                    u.status !== 'IN_STOCK' || u.warehouseId !== dto.warehouseId,
+                )
+              ) {
+                throw new BadRequestException(
+                  '调拨的单件 SN 必须在源仓库中且为在库可用状态',
+                );
+              }
+              await tx.sparePartUnit.updateMany({
+                where: { id: { in: unitIds } },
+                data: { warehouseId: dto.destinationWarehouseId! },
+              });
+            } else if (dto.type === 'RETURN') {
+              if (
+                selected.some(
+                  (u) =>
+                    !['INSTALLED', 'FAULTY', 'RMA_OUT'].includes(u.status),
+                )
+              ) {
+                throw new BadRequestException(
+                  '仅已装机、故障待修或返厂中的单件 SN 可办理良件退回入库',
+                );
+              }
+              await tx.sparePartUnit.updateMany({
+                where: { id: { in: unitIds } },
+                data: {
+                  status: 'IN_STOCK',
+                  warehouseId: dto.warehouseId!,
+                  datacenterId: null,
+                  assetId: null,
+                  slotLocation: null,
+                  rmaNumber: null,
+                  rmaVendor: null,
+                  ...(notes ? { notes } : {}),
+                },
+              });
+            }
+            operatedUnitIds = unitIds;
+          }
+        }
+
+        // 以好换坏（Swap）：登记拆回的故障件 SN 进入 FAULTY 待 RMA 队列（不增加可用良件库存）
+        if (!original && dto.type === 'ISSUE' && returnedFaultySerial) {
+          const existingFaulty = await tx.sparePartUnit.findUnique({
+            where: { serialNumber: returnedFaultySerial },
+          });
+          if (existingFaulty) {
+            if (existingFaulty.status === 'IN_STOCK') {
+              throw new BadRequestException(
+                `拆回故障件 SN（${returnedFaultySerial}）当前在可用良件库中，请核对序列号`,
+              );
+            }
+            if (existingFaulty.sparePartId !== part.id) {
+              throw new BadRequestException(
+                `拆回故障件 SN（${returnedFaultySerial}）属于其他备件 SKU，请核对`,
+              );
+            }
+            await tx.sparePartUnit.update({
+              where: { id: existingFaulty.id },
+              data: {
+                status: 'FAULTY',
+                warehouseId: dto.warehouseId!,
+                datacenterId,
+                assetId,
+                ticketId,
+                slotLocation,
+                replacedBySerial: singleIssuedSerial,
+                notes: notes || reason,
+              },
+            });
+          } else {
+            await tx.sparePartUnit.create({
+              data: {
+                sparePartId: part.id,
+                serialNumber: returnedFaultySerial,
+                status: 'FAULTY',
+                warehouseId: dto.warehouseId!,
+                datacenterId,
+                assetId,
+                ticketId,
+                slotLocation,
+                replacedBySerial: singleIssuedSerial,
+                notes: notes || reason,
+              },
+            });
+          }
+        }
+
         const created = await tx.inventoryOperation.create({
           data: {
             type: dto.type as InventoryOperationType,
@@ -383,18 +1026,15 @@ export class InventoryService {
             idempotencyKey: dto.idempotencyKey,
             requestHash: hash,
             reason,
+            datacenterId,
             ticketId,
             assetId,
             reversesId: original?.id,
+            unitIds: operatedUnitIds,
+            returnedFaultySerial,
           },
         });
         for (const change of changes) {
-          if (
-            !(await tx.warehouse.findFirst({
-              where: { id: change.warehouseId, active: true },
-            }))
-          )
-            throw new BadRequestException('仓库不存在或已停用');
           const key = { warehouseId: change.warehouseId, sparePartId: part.id };
           const balance = await tx.stockBalance.upsert({
             where: { warehouseId_sparePartId: key },
@@ -428,7 +1068,15 @@ export class InventoryService {
           created.id,
           'POST',
           undefined,
-          { type: created.type, sparePartId: part.id, changes, reason },
+          {
+            type: created.type,
+            sparePartId: part.id,
+            datacenterId,
+            changes,
+            unitIds: operatedUnitIds,
+            returnedFaultySerial,
+            reason,
+          },
         );
         await writeActivity(
           tx,
@@ -437,7 +1085,14 @@ export class InventoryService {
           part.id,
           'STOCK_' + dto.type,
           undefined,
-          { operationId: created.id, changes, reason },
+          {
+            operationId: created.id,
+            datacenterId,
+            changes,
+            unitIds: operatedUnitIds,
+            returnedFaultySerial,
+            reason,
+          },
         );
         return tx.inventoryOperation.findUniqueOrThrow({
           where: { id: created.id },
@@ -453,12 +1108,220 @@ export class InventoryService {
         });
         if (committed) return replay(committed);
         throw new ConflictException(
-          '原操作已被冲销或并发操作冲突，请刷新后重试',
+          '原操作已被冲销、序列号重复或并发操作冲突，请刷新后重试',
         );
       }
       databaseError(error);
     }
   }
+
+  async rmaUnit(user: AuthUser, id: string, dto: SparePartUnitRmaInput) {
+    try {
+      const updated = await serializable(this.db, async (tx) => {
+        const unit = await tx.sparePartUnit.findUnique({
+          where: { id },
+          include: { sparePart: true },
+        });
+        if (!unit) throw new NotFoundException('单件 SN 记录不存在');
+        const notes = dto.notes?.trim() || unit.notes;
+
+        if (dto.action === 'MARK_FAULTY') {
+          if (unit.status !== 'INSTALLED') {
+            throw new BadRequestException('仅已装机状态的单件可标记为故障待修');
+          }
+          if (dto.warehouseId) {
+            const wh = await tx.warehouse.findFirst({
+              where: { id: dto.warehouseId, active: true },
+            });
+            if (!wh) throw new BadRequestException('仓库不存在或已停用');
+          }
+          const after = await tx.sparePartUnit.update({
+            where: { id },
+            data: {
+              status: 'FAULTY',
+              warehouseId: dto.warehouseId ?? unit.warehouseId,
+              notes,
+            },
+            include: unitInclude,
+          });
+          await writeActivity(tx, user, 'spare_part', unit.sparePartId, 'RMA_MARK_FAULTY', unit, after);
+          return after;
+        }
+
+        if (dto.action === 'START_RMA') {
+          if (unit.status !== 'FAULTY') {
+            throw new BadRequestException('仅故障待修状态的单件可发起原厂 RMA');
+          }
+          const after = await tx.sparePartUnit.update({
+            where: { id },
+            data: {
+              status: 'RMA_OUT',
+              rmaNumber: dto.rmaNumber?.trim() || null,
+              rmaVendor: dto.rmaVendor?.trim() || unit.sparePart.manufacturer || null,
+              notes,
+            },
+            include: unitInclude,
+          });
+          await writeActivity(tx, user, 'spare_part', unit.sparePartId, 'RMA_START', unit, after);
+          return after;
+        }
+
+        if (dto.action === 'SCRAP') {
+          if (!['FAULTY', 'RMA_OUT'].includes(unit.status)) {
+            throw new BadRequestException('仅故障待修或返厂中的单件可报废');
+          }
+          const after = await tx.sparePartUnit.update({
+            where: { id },
+            data: {
+              status: 'SCRAPPED',
+              warehouseId: null,
+              notes,
+            },
+            include: unitInclude,
+          });
+          await writeActivity(tx, user, 'spare_part', unit.sparePartId, 'RMA_SCRAP', unit, after);
+          return after;
+        }
+
+        // RECEIVE_REPLACEMENT: 原厂返修/换新回良件，原子写回可用备件库 +1 账本流水
+        if (unit.status !== 'RMA_OUT' && unit.status !== 'FAULTY') {
+          throw new BadRequestException('仅故障待修或返厂中的单件可办理原厂换回入库');
+        }
+        const targetWarehouseId = dto.warehouseId || unit.warehouseId;
+        if (!targetWarehouseId) {
+          throw new BadRequestException('原厂换回良件入库必须指定目标备件库');
+        }
+        const wh = await tx.warehouse.findFirst({
+          where: { id: targetWarehouseId, active: true },
+        });
+        if (!wh) throw new BadRequestException('目标备件库不存在或已停用');
+
+        const replacementSerial =
+          dto.replacementSerial?.trim() || unit.serialNumber;
+        const warrantyUntil = dto.warrantyUntil
+          ? new Date(dto.warrantyUntil)
+          : unit.warrantyUntil;
+        let receivedUnitId: string;
+
+        if (replacementSerial === unit.serialNumber) {
+          const restored = await tx.sparePartUnit.update({
+            where: { id: unit.id },
+            data: {
+              status: 'IN_STOCK',
+              warehouseId: targetWarehouseId,
+              datacenterId: null,
+              assetId: null,
+              slotLocation: null,
+              warrantyUntil,
+              notes: notes || `RMA 返修返回（原 SN）`,
+            },
+          });
+          receivedUnitId = restored.id;
+        } else {
+          const dup = await tx.sparePartUnit.findUnique({
+            where: { serialNumber: replacementSerial },
+          });
+          if (dup) {
+            throw new ConflictException(
+              `原厂换回的新 SN（${replacementSerial}）已存在`,
+            );
+          }
+          await tx.sparePartUnit.update({
+            where: { id: unit.id },
+            data: {
+              status: 'SCRAPPED',
+              warehouseId: null,
+              replacedBySerial: replacementSerial,
+              notes: notes || `已由原厂换回新件 ${replacementSerial}`,
+            },
+          });
+          const createdReplacement = await tx.sparePartUnit.create({
+            data: {
+              sparePartId: unit.sparePartId,
+              serialNumber: replacementSerial,
+              status: 'IN_STOCK',
+              warehouseId: targetWarehouseId,
+              purchaseDate: unit.purchaseDate,
+              warrantyUntil,
+              notes:
+                notes ||
+                `原厂 RMA 换回良件（原故障件 SN：${unit.serialNumber}${unit.rmaNumber ? '，RMA：' + unit.rmaNumber : ''}）`,
+            },
+          });
+          receivedUnitId = createdReplacement.id;
+        }
+
+        const opKey =
+          dto.idempotencyKey || 'rma_' + randomBytes(12).toString('hex');
+        const reason = `RMA 换回良件入库（原故障件 ${unit.serialNumber} → ${replacementSerial}${unit.rmaNumber ? '，RMA：' + unit.rmaNumber : ''}）`;
+        const hash = createHash('sha256')
+          .update(
+            JSON.stringify({
+              actorId: user.id,
+              unitId: unit.id,
+              replacementSerial,
+              targetWarehouseId,
+            }),
+          )
+          .digest('hex');
+
+        const op = await tx.inventoryOperation.create({
+          data: {
+            type: 'RECEIVE',
+            sparePartId: unit.sparePartId,
+            actorId: user.id,
+            actorName: user.name,
+            idempotencyKey: opKey,
+            requestHash: hash,
+            reason,
+            ticketId: unit.ticketId,
+            unitIds: [receivedUnitId],
+            rmaTicketNo: unit.rmaNumber,
+          },
+        });
+        const key = {
+          warehouseId: targetWarehouseId,
+          sparePartId: unit.sparePartId,
+        };
+        const balance = await tx.stockBalance.upsert({
+          where: { warehouseId_sparePartId: key },
+          update: {},
+          create: key,
+        });
+        const afterQty = balance.quantity + 1;
+        const changed = await tx.stockBalance.updateMany({
+          where: { ...key, quantity: balance.quantity },
+          data: { quantity: afterQty },
+        });
+        if (changed.count !== 1) {
+          throw new ConflictException('库存已变化，请重试');
+        }
+        await tx.stockMovement.create({
+          data: {
+            operationId: op.id,
+            ...key,
+            delta: 1,
+            before: balance.quantity,
+            after: afterQty,
+          },
+        });
+        await writeActivity(tx, user, 'spare_part', unit.sparePartId, 'RMA_RECEIVED', unit, {
+          operationId: op.id,
+          oldSerial: unit.serialNumber,
+          replacementSerial,
+          warehouseId: targetWarehouseId,
+        });
+        return tx.sparePartUnit.findUniqueOrThrow({
+          where: { id: receivedUnitId },
+          include: unitInclude,
+        });
+      });
+      return this.visibleUnit(user, updated);
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+
   async export(user: AuthUser, q: InventoryQuery) {
     if (q.ticketId) await this.platform.ticket(user, q.ticketId);
     const rows = await this.db.inventoryOperation.findMany({
@@ -476,9 +1339,12 @@ export class InventoryService {
         'SKU',
         '备件',
         '仓库',
+        '目标站点',
+        '目标资产',
         '变动',
         '操作前',
         '操作后',
+        '换回故障SN',
         '操作人',
         '原因',
         '时间',
@@ -490,9 +1356,12 @@ export class InventoryService {
           r.sparePart.sku,
           r.sparePart.name,
           m.warehouse.name,
+          r.datacenter?.name ?? '',
+          r.asset?.code || r.asset?.name || '',
           m.delta,
           m.before,
           m.after,
+          r.returnedFaultySerial ?? '',
           r.actorName,
           r.reason,
           r.createdAt.toISOString(),

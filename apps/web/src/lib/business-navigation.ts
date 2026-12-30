@@ -67,6 +67,11 @@ export const BUSINESS_MODULES: BusinessModule[] = [
         permission: 'inventory:read',
       },
       {
+        to: '/inventory?view=units',
+        labelKey: 'cop.units',
+        permission: 'inventory:read',
+      },
+      {
         to: '/inventory?view=operations',
         labelKey: 'cop.operations',
         permission: 'inventory:read',
@@ -159,10 +164,12 @@ export function moduleForPath(pathname: string) {
   );
 }
 
-export type InventoryView = 'operations' | 'balances' | 'warehouses';
+export type InventoryView = 'operations' | 'balances' | 'units' | 'warehouses';
 export function inventoryView(params: URLSearchParams): InventoryView {
   const view = params.get('view');
-  return view === 'balances' || view === 'warehouses' ? view : 'operations';
+  return view === 'balances' || view === 'units' || view === 'warehouses'
+    ? view
+    : 'operations';
 }
 
 export function activeMenuItem(

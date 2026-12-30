@@ -33,12 +33,44 @@ export class AssetQuery extends PageQuery {
   ])
   status?: string;
   @IsOptional() @IsString() departmentId?: string;
+  @IsOptional() @IsString() datacenterId?: string;
+  @IsOptional() @IsString() clusterId?: string;
+  @IsOptional() @IsString() @MaxLength(100) category?: string;
+  @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
+  @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional()
+  @IsIn(['UNCONFIRMED', 'OWNED', 'LEASED', 'CUSTOMER'])
+  ownership?: string;
+  @IsOptional() @IsIn(['yes', 'no']) registered?: string;
+}
+export class PartQuery extends PageQuery {
+  @IsOptional() @IsString() @MaxLength(100) category?: string;
+  @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
+  @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional() @IsIn(['BULK', 'SERIALIZED']) trackingMode?: string;
+  @IsOptional() @IsIn(['true', 'false']) active?: string;
+  @IsOptional() @IsIn(['true', 'false']) lowStock?: string;
+  @IsOptional() @IsString() warehouseId?: string;
 }
 export class InventoryQuery extends PageQuery {
   @IsOptional() @IsString() sparePartId?: string;
   @IsOptional() @IsString() warehouseId?: string;
+  @IsOptional() @IsString() datacenterId?: string;
   @IsOptional() @IsString() assetId?: string;
   @IsOptional() @IsString() ticketId?: string;
+  @IsOptional()
+  @IsIn(['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST', 'REVERSAL'])
+  type?: string;
+}
+export class SparePartUnitQuery extends PageQuery {
+  @IsOptional() @IsString() sparePartId?: string;
+  @IsOptional() @IsString() warehouseId?: string;
+  @IsOptional() @IsString() datacenterId?: string;
+  @IsOptional() @IsString() assetId?: string;
+  @IsOptional() @IsString() ticketId?: string;
+  @IsOptional()
+  @IsIn(['IN_STOCK', 'INSTALLED', 'FAULTY', 'RMA_OUT', 'SCRAPPED'])
+  status?: string;
 }
 export class AssetInput {
   @IsOptional() @IsString() @MaxLength(160) ownerName?: string;
@@ -78,14 +110,18 @@ export class AssetInput {
   @IsOptional() @IsDateString() warrantyUntil?: string;
 }
 export class PartInput {
+  @IsOptional()
   @IsString()
   @Length(1, 64)
   @Matches(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
-  sku!: string;
+  sku?: string;
   @IsString() @Length(1, 160) name!: string;
   @IsOptional() @IsString() @MaxLength(100) category?: string;
   @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
   @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional() @IsString() @MaxLength(120) partNumber?: string;
+  @IsOptional() @IsString() @MaxLength(300) compatibleModels?: string;
+  @IsOptional() @IsIn(['BULK', 'SERIALIZED']) trackingMode?: string;
   @IsString() @Length(1, 20) unit!: string;
   @Type(() => Number) @IsInt() @Min(0) @Max(100000000) minimumStock = 0;
   @IsOptional() @IsString() @MaxLength(4000) description?: string;
@@ -115,6 +151,7 @@ export class InventoryInput {
   @IsOptional() @IsString() sparePartId?: string;
   @IsOptional() @IsString() warehouseId?: string;
   @IsOptional() @IsString() destinationWarehouseId?: string;
+  @IsOptional() @IsString() datacenterId?: string;
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -126,6 +163,45 @@ export class InventoryInput {
   @IsOptional() @IsString() ticketId?: string;
   @IsOptional() @IsString() assetId?: string;
   @IsOptional() @IsString() reversesId?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  @MaxLength(160, { each: true })
+  serialNumbers?: string[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  unitIds?: string[];
+  @IsOptional() @IsString() @MaxLength(120) slotLocation?: string;
+  @IsOptional() @IsString() @MaxLength(160) returnedFaultySerial?: string;
+  @IsOptional() @IsDateString() purchaseDate?: string;
+  @IsOptional() @IsDateString() warrantyUntil?: string;
+  @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+}
+
+export class SparePartUnitRmaInput {
+  @IsIn(['MARK_FAULTY', 'START_RMA', 'RECEIVE_REPLACEMENT', 'SCRAP'])
+  action!: string;
+  @IsOptional() @IsString() @MaxLength(120) rmaNumber?: string;
+  @IsOptional() @IsString() @MaxLength(120) rmaVendor?: string;
+  @IsOptional() @IsString() @MaxLength(160) replacementSerial?: string;
+  @IsOptional() @IsString() warehouseId?: string;
+  @IsOptional() @IsDateString() warrantyUntil?: string;
+  @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{16,100}$/) idempotencyKey?: string;
+}
+
+export class DictionaryItemInput {
+  @IsIn(['category', 'manufacturer', 'model'])
+  kind!: string;
+  @IsString() @Length(1, 120) value!: string;
+  @IsOptional() @IsString() @MaxLength(160) label?: string;
+  @IsOptional() @IsString() @MaxLength(120) parentValue?: string;
+  @IsOptional() @IsIn(['BULK', 'SERIALIZED']) defaultTrackingMode?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000) sortOrder?: number;
+  @IsOptional() @IsBoolean() active?: boolean;
 }
 
 export class AssetImportRow {

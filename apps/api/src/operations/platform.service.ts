@@ -13,7 +13,8 @@ import {
   databaseError,
   requirePermission,
 } from './business';
-import { DepartmentInput } from './dto';
+import { SparePartTrackingMode } from '@prisma/client';
+import { DepartmentInput, DictionaryItemInput } from './dto';
 import { canViewTicket } from '../tickets/visibility';
 
 @Injectable()
@@ -41,24 +42,91 @@ export class PlatformService {
     return ticket;
   }
   async options() {
-    const [users, departments, datacenters, clusters] = await Promise.all([
-      this.db.user.findMany({
-        where: { status: 'ACTIVE' },
-        select: { id: true, name: true, departmentId: true },
-        orderBy: { name: 'asc' },
-      }),
-      this.db.department.findMany({ orderBy: { name: 'asc' } }),
-      this.db.datacenter.findMany(),
-      this.db.cluster.findMany(),
-    ]);
-    return { users, departments, datacenters, clusters };
+    const [users, departments, datacenters, clusters, dictItems] =
+      await Promise.all([
+        this.db.user.findMany({
+          where: { status: 'ACTIVE' },
+          select: { id: true, name: true, departmentId: true },
+          orderBy: { name: 'asc' },
+        }),
+        this.db.department.findMany({ orderBy: { name: 'asc' } }),
+        this.db.datacenter.findMany({ orderBy: { name: 'asc' } }),
+        this.db.cluster.findMany({ orderBy: { name: 'asc' } }),
+        this.db.copDictionaryItem.findMany({
+          where: { active: true },
+          orderBy: [{ sortOrder: 'asc' }, { value: 'asc' }],
+        }),
+      ]);
+    const dictionaries = {
+      categories: dictItems.filter((i) => i.kind === 'category'),
+      manufacturers: dictItems.filter((i) => i.kind === 'manufacturer'),
+      models: dictItems.filter((i) => i.kind === 'model'),
+    };
+    return { users, departments, datacenters, clusters, dictionaries };
+  }
+  dictionaries() {
+    return this.db.copDictionaryItem.findMany({
+      orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }, { value: 'asc' }],
+    });
+  }
+  async saveDictionaryItem(
+    user: AuthUser,
+    dto: DictionaryItemInput,
+    id?: string,
+  ) {
+    try {
+      return await serializable(this.db, async (tx) => {
+        const before = id
+          ? await tx.copDictionaryItem.findUnique({ where: { id } })
+          : null;
+        if (id && !before) throw new NotFoundException('字典项不存在');
+        const value = dto.value.trim();
+        if (!value) throw new BadRequestException('字典值不能为空');
+        const data = {
+          kind: dto.kind,
+          value,
+          label: dto.label?.trim() || null,
+          parentValue: dto.parentValue?.trim() || null,
+          defaultTrackingMode:
+            dto.kind === 'category'
+              ? ((dto.defaultTrackingMode as SparePartTrackingMode) || null)
+              : null,
+          sortOrder: dto.sortOrder ?? before?.sortOrder ?? 100,
+          active: dto.active ?? before?.active ?? true,
+        };
+        const after = id
+          ? await tx.copDictionaryItem.update({ where: { id }, data })
+          : await tx.copDictionaryItem.create({ data });
+        await writeActivity(
+          tx,
+          user,
+          'dictionary',
+          after.id,
+          id ? 'UPDATE' : 'CREATE',
+          before,
+          after,
+        );
+        return after;
+      });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+  async deleteDictionaryItem(user: AuthUser, id: string) {
+    return serializable(this.db, async (tx) => {
+      const before = await tx.copDictionaryItem.findUnique({ where: { id } });
+      if (!before) throw new NotFoundException('字典项不存在');
+      await tx.copDictionaryItem.delete({ where: { id } });
+      await writeActivity(tx, user, 'dictionary', id, 'DELETE', before, null);
+      return { ok: true };
+    });
   }
   async overview(user: AuthUser) {
     const assets = user.permissions.includes('asset:read')
       ? await this.db.asset.groupBy({ by: ['status'], _count: { _all: true } })
       : [];
     if (!user.permissions.includes('inventory:read')) return { assets };
-    const [parts, warehouses, operations, lowStock] = await Promise.all([
+    const [parts, warehouses, operations, lowStock, unitCounts] = await Promise.all([
       this.db.sparePart.count({ where: { active: true } }),
       this.db.warehouse.count({ where: { active: true } }),
       this.db.inventoryOperation.count(),
@@ -75,6 +143,10 @@ export class PlatformService {
       FROM spare_parts p LEFT JOIN stock_balances b ON b."sparePartId"=p.id
       WHERE p.active=true GROUP BY p.id HAVING COALESCE(SUM(b.quantity),0)<p."minimumStock"
       ORDER BY p.sku LIMIT 20`,
+      this.db.sparePartUnit.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
     ]);
     return {
       assets,
@@ -82,6 +154,7 @@ export class PlatformService {
       warehouses,
       operations,
       lowStock: lowStock.map((r) => ({ ...r, quantity: Number(r.quantity) })),
+      unitCounts,
     };
   }
   departments() {

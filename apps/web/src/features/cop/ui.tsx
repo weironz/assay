@@ -17,6 +17,8 @@ export const button =
   'rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50';
 export const secondary =
   'rounded-md border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800 disabled:opacity-50';
+export const dangerText =
+  'text-red-600 hover:underline dark:text-red-400 disabled:opacity-50';
 export const input =
   'w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-950';
 export function PageHeading({
@@ -107,9 +109,17 @@ export function Status({ value }: { value: string }) {
 export interface Field {
   key: string;
   label?: string;
-  type?: 'text' | 'number' | 'date' | 'checkbox' | 'textarea' | 'select';
+  type?:
+    | 'text'
+    | 'number'
+    | 'date'
+    | 'checkbox'
+    | 'textarea'
+    | 'select'
+    | 'combobox';
   required?: boolean;
   readonly?: boolean;
+  placeholder?: string;
   options?: { value: string; label: string }[];
 }
 export function ResourceForm({
@@ -120,6 +130,7 @@ export function ResourceForm({
   onClose,
   hint,
   extra,
+  onFieldChange,
 }: {
   title: string;
   fields: Field[];
@@ -128,11 +139,23 @@ export function ResourceForm({
   onClose: () => void;
   hint?: string;
   extra?: ReactNode;
+  onFieldChange?: (
+    key: string,
+    value: any,
+    current: Record<string, any>,
+  ) => Record<string, any> | void;
 }) {
   const { t } = useTranslation();
   const [values, setValues] = useState<Record<string, any>>({ ...initial });
   const formRef = useRef<HTMLFormElement>(null);
   const mutation = useMutation({ mutationFn: onSave, onSuccess: onClose });
+  function updateField(key: string, value: any) {
+    setValues((prev) => {
+      const next = { ...prev, [key]: value };
+      const patch = onFieldChange?.(key, value, next);
+      return patch ? { ...next, ...patch } : next;
+    });
+  }
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     formRef.current
@@ -207,9 +230,7 @@ export function ResourceForm({
                   className={input}
                   value={values[f.key] ?? ''}
                   required={f.required}
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.value })
-                  }
+                  onChange={(e) => updateField(f.key, e.target.value)}
                 >
                   {
                     <option value="">
@@ -222,29 +243,48 @@ export function ResourceForm({
                     </option>
                   ))}
                 </select>
+              ) : f.type === 'combobox' ? (
+                <>
+                  <input
+                    className={input}
+                    type="text"
+                    list={`cop-datalist-${f.key}`}
+                    placeholder={f.placeholder}
+                    readOnly={f.readonly}
+                    required={f.required}
+                    maxLength={160}
+                    value={values[f.key] ?? ''}
+                    onChange={(e) => updateField(f.key, e.target.value)}
+                  />
+                  <datalist id={`cop-datalist-${f.key}`}>
+                    {f.options?.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </datalist>
+                </>
               ) : f.type === 'textarea' ? (
                 <textarea
                   className={input}
                   rows={3}
+                  placeholder={f.placeholder}
                   required={f.required}
                   maxLength={4000}
                   value={values[f.key] ?? ''}
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.value })
-                  }
+                  onChange={(e) => updateField(f.key, e.target.value)}
                 />
               ) : f.type === 'checkbox' ? (
                 <input
                   type="checkbox"
                   checked={!!values[f.key]}
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.checked })
-                  }
+                  onChange={(e) => updateField(f.key, e.target.checked)}
                 />
               ) : (
                 <input
                   className={input}
                   type={f.type ?? 'text'}
+                  placeholder={f.placeholder}
                   min={f.type === 'number' ? 0 : undefined}
                   maxLength={f.key === 'description' ? 4000 : 160}
                   readOnly={f.readonly}
@@ -254,9 +294,7 @@ export function ResourceForm({
                       ? String(values[f.key] ?? '').split('T')[0]
                       : (values[f.key] ?? '')
                   }
-                  onChange={(e) =>
-                    setValues({ ...values, [f.key]: e.target.value })
-                  }
+                  onChange={(e) => updateField(f.key, e.target.value)}
                 />
               )}
             </label>
