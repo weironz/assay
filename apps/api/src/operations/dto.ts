@@ -119,6 +119,7 @@ export class PartInput {
   @IsOptional() @IsString() @MaxLength(100) category?: string;
   @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
   @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional() @IsString() @MaxLength(120) bomPartNumber?: string;
   @IsOptional() @IsString() @MaxLength(120) partNumber?: string;
   @IsOptional() @IsString() @MaxLength(300) compatibleModels?: string;
   @IsOptional() @IsIn(['BULK', 'SERIALIZED']) trackingMode?: string;
@@ -126,6 +127,34 @@ export class PartInput {
   @Type(() => Number) @IsInt() @Min(0) @Max(100000000) minimumStock = 0;
   @IsOptional() @IsString() @MaxLength(4000) description?: string;
   @IsOptional() @IsBoolean() active?: boolean;
+}
+export class PartImportRow {
+  @IsOptional() @IsString() @MaxLength(64) sku?: string;
+  @IsOptional() @IsString() @MaxLength(160) name?: string;
+  @IsOptional() @IsString() @MaxLength(100) category?: string;
+  @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
+  @IsOptional() @IsString() @MaxLength(120) model?: string;
+  @IsOptional() @IsString() @MaxLength(120) bomPartNumber?: string;
+  @IsOptional() @IsString() @MaxLength(120) partNumber?: string;
+  @IsOptional() @IsString() @MaxLength(300) compatibleModels?: string;
+  @IsOptional() @IsString() @MaxLength(40) trackingMode?: string;
+  @IsOptional() @IsString() @MaxLength(20) unit?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000000) minimumStock?: number;
+  @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsString() @MaxLength(4000) description?: string;
+}
+export class PartImportInput {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => PartImportRow)
+  rows!: PartImportRow[];
+  @IsOptional() @IsString() @Matches(/^[a-f0-9]{64}$/) fingerprint?: string;
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{16,100}$/)
+  idempotencyKey?: string;
 }
 export class WarehouseInput {
   @IsString()

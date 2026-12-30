@@ -17,6 +17,8 @@ import { csv, databaseError, serializable, writeActivity } from './business';
 import {
   InventoryInput,
   InventoryQuery,
+  PartImportInput,
+  PartImportRow,
   PartInput,
   PartQuery,
   SparePartUnitQuery,
@@ -53,6 +55,7 @@ const unitInclude = {
       category: true,
       manufacturer: true,
       model: true,
+      bomPartNumber: true,
       partNumber: true,
       unit: true,
       trackingMode: true,
@@ -140,6 +143,7 @@ export class InventoryService {
                   'model',
                   'manufacturer',
                   'category',
+                  'bomPartNumber',
                   'partNumber',
                   'compatibleModels',
                 ].map((key) => ({
@@ -308,6 +312,7 @@ export class InventoryService {
           category,
           manufacturer: dto.manufacturer?.trim() || null,
           model: dto.model?.trim() || null,
+          bomPartNumber: dto.bomPartNumber?.trim() || null,
           partNumber: dto.partNumber?.trim() || null,
           compatibleModels: dto.compatibleModels?.trim() || null,
           trackingMode,
@@ -364,6 +369,429 @@ export class InventoryService {
       });
     } catch (error) {
       databaseError(error);
+    }
+  }
+
+  private normalizePartImportRow(row: PartImportRow) {
+    const clean = (v?: string) => v?.trim() || undefined;
+    const rawMode = clean(row.trackingMode);
+    let trackingMode: string | undefined;
+    if (rawMode) {
+      const upper = rawMode.toUpperCase();
+      if (
+        upper === 'SERIALIZED' ||
+        upper === 'SN' ||
+        rawMode.includes('SN') ||
+        rawMode.includes('单件') ||
+        rawMode.includes('單件')
+      ) {
+        trackingMode = 'SERIALIZED';
+      } else if (
+        upper === 'BULK' ||
+        rawMode.includes('数量') ||
+        rawMode.includes('數量')
+      ) {
+        trackingMode = 'BULK';
+      } else {
+        trackingMode = rawMode;
+      }
+    }
+    return {
+      sku: clean(row.sku)?.toUpperCase(),
+      name: clean(row.name) || '',
+      category: clean(row.category),
+      manufacturer: clean(row.manufacturer),
+      model: clean(row.model),
+      bomPartNumber: clean(row.bomPartNumber),
+      partNumber: clean(row.partNumber),
+      compatibleModels: clean(row.compatibleModels),
+      trackingMode,
+      unit: clean(row.unit),
+      minimumStock:
+        row.minimumStock === undefined || row.minimumStock === null
+          ? undefined
+          : Number(row.minimumStock),
+      active: typeof row.active === 'boolean' ? row.active : undefined,
+      description: clean(row.description),
+    };
+  }
+
+  private async planPartsImport(rows: PartImportRow[], db: any = this.db) {
+    const normalized = rows.map((r) => this.normalizePartImportRow(r));
+    const orFilters: any[] = [];
+    for (const r of normalized) {
+      if (r.sku) orFilters.push({ sku: r.sku });
+      if (r.bomPartNumber)
+        orFilters.push({
+          bomPartNumber: { equals: r.bomPartNumber, mode: 'insensitive' },
+        });
+      if (r.partNumber)
+        orFilters.push({
+          partNumber: { equals: r.partNumber, mode: 'insensitive' },
+        });
+      if (r.name)
+        orFilters.push({
+          name: { equals: r.name, mode: 'insensitive' },
+        });
+    }
+    const [existingParts, categoryDicts] = await Promise.all([
+      orFilters.length
+        ? db.sparePart.findMany({ where: { OR: orFilters } })
+        : Promise.resolve([]),
+      db.copDictionaryItem
+        ? db.copDictionaryItem.findMany({
+            where: { kind: 'category', active: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const categoryTracking = new Map<string, SparePartTrackingMode>();
+    for (const item of categoryDicts) {
+      if (item.defaultTrackingMode) {
+        categoryTracking.set(
+          String(item.value).trim().toLowerCase(),
+          item.defaultTrackingMode,
+        );
+      }
+    }
+
+    const seenSkus = new Set<string>();
+    const seenBoms = new Set<string>();
+    const matchedIds = new Set<string>();
+
+    const initial = normalized.map((r, index) => {
+      const warnings: string[] = [];
+      const errors: string[] = [];
+      if (!r.name) errors.push('备件名称不能为空');
+      if (r.sku) {
+        if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(r.sku)) {
+          errors.push('备件编码格式不正确（仅允许字母、数字及 . _ / -）');
+        } else if (/^SP-\d{6,9}$/.test(r.sku) && Number(r.sku.slice(3)) < 1) {
+          errors.push('SP 流水号必须大于零');
+        }
+        if (seenSkus.has(r.sku)) errors.push('本批次备件编码重复');
+        seenSkus.add(r.sku);
+      }
+      if (r.bomPartNumber) {
+        const bomKey = r.bomPartNumber.toUpperCase();
+        if (seenBoms.has(bomKey)) errors.push('本批次 BOM 物料号重复');
+        seenBoms.add(bomKey);
+      }
+      if (
+        r.trackingMode &&
+        r.trackingMode !== 'BULK' &&
+        r.trackingMode !== 'SERIALIZED'
+      ) {
+        errors.push('追踪模式仅支持 SERIALIZED（按单件 SN）或 BULK（按数量）');
+      }
+      if (
+        r.minimumStock !== undefined &&
+        (!Number.isInteger(r.minimumStock) || r.minimumStock < 0)
+      ) {
+        errors.push('最低库存必须为非负整数');
+      }
+
+      let candidates: any[] = [];
+      if (r.sku) {
+        candidates = existingParts.filter((p: any) => p.sku === r.sku);
+      }
+      if (!candidates.length && r.bomPartNumber) {
+        const bomUpper = r.bomPartNumber.toUpperCase();
+        candidates = existingParts.filter(
+          (p: any) => p.bomPartNumber?.toUpperCase() === bomUpper,
+        );
+      }
+      if (!candidates.length && r.partNumber) {
+        const pnUpper = r.partNumber.toUpperCase();
+        candidates = existingParts.filter(
+          (p: any) => p.partNumber?.toUpperCase() === pnUpper,
+        );
+      }
+      if (
+        !candidates.length &&
+        !r.sku &&
+        !r.bomPartNumber &&
+        !r.partNumber &&
+        r.name
+      ) {
+        const nameLower = r.name.toLowerCase();
+        const modelLower = (r.model || '').toLowerCase();
+        candidates = existingParts.filter(
+          (p: any) =>
+            p.name.toLowerCase() === nameLower &&
+            (p.model || '').toLowerCase() === modelLower,
+        );
+      }
+
+      if (candidates.length > 1) {
+        errors.push('匹配到多个现有备件，不能自动合并，请补充备件编码或核对重复项');
+      }
+      const existing = candidates.length === 1 ? candidates[0] : undefined;
+      if (existing) {
+        if (matchedIds.has(existing.id)) {
+          errors.push('多条记录匹配同一现有备件，请先去重');
+        }
+        matchedIds.add(existing.id);
+        if (r.sku && existing.sku !== r.sku) {
+          errors.push('导入备件编码与现有备件编码冲突');
+        }
+      }
+
+      let resolvedTrackingMode: SparePartTrackingMode;
+      if (r.trackingMode === 'BULK' || r.trackingMode === 'SERIALIZED') {
+        resolvedTrackingMode = r.trackingMode;
+      } else if (existing) {
+        resolvedTrackingMode = existing.trackingMode;
+      } else if (
+        r.category &&
+        categoryTracking.has(r.category.toLowerCase())
+      ) {
+        resolvedTrackingMode = categoryTracking.get(r.category.toLowerCase())!;
+      } else {
+        resolvedTrackingMode = 'BULK';
+        warnings.push('未指定追踪模式，将按默认“按数量管理”导入');
+      }
+
+      if (!existing && !r.sku) {
+        warnings.push('留空备件编码，导入时自动生成 SP 编号');
+      }
+      if (!existing && !r.bomPartNumber && !r.partNumber) {
+        warnings.push('未填写 BOM 物料号或原厂料号');
+      }
+
+      return {
+        index,
+        existing,
+        row: r,
+        resolvedTrackingMode,
+        warnings,
+        errors,
+      };
+    });
+
+    const idsNeedingConstraintCheck = initial
+      .filter(
+        (i) =>
+          i.existing &&
+          ((i.row.trackingMode &&
+            i.existing.trackingMode !== i.resolvedTrackingMode) ||
+            i.row.active === false),
+      )
+      .map((i) => i.existing.id);
+
+    const lockedForTracking = new Set<string>();
+    const hasPositiveStock = new Set<string>();
+    if (idsNeedingConstraintCheck.length) {
+      const [balances, units] = await Promise.all([
+        db.stockBalance.findMany({
+          where: {
+            sparePartId: { in: idsNeedingConstraintCheck },
+            quantity: { gt: 0 },
+          },
+          select: { sparePartId: true },
+        }),
+        db.sparePartUnit.findMany({
+          where: { sparePartId: { in: idsNeedingConstraintCheck } },
+          select: { sparePartId: true },
+        }),
+      ]);
+      for (const b of balances) {
+        hasPositiveStock.add(b.sparePartId);
+        lockedForTracking.add(b.sparePartId);
+      }
+      for (const u of units) {
+        lockedForTracking.add(u.sparePartId);
+      }
+    }
+
+    const plan = initial.map((item) => {
+      const errors = [...item.errors];
+      if (
+        item.existing &&
+        item.row.trackingMode &&
+        item.existing.trackingMode !== item.resolvedTrackingMode &&
+        lockedForTracking.has(item.existing.id)
+      ) {
+        errors.push('该备件已有库存或单件 SN 记录，不可切换追踪模式');
+      }
+      if (
+        item.existing &&
+        item.row.active === false &&
+        hasPositiveStock.has(item.existing.id)
+      ) {
+        errors.push('该备件仍有库存，不可停用');
+      }
+      return {
+        index: item.index,
+        name: item.row.name,
+        sku: item.existing?.sku || item.row.sku || null,
+        bomPartNumber:
+          item.row.bomPartNumber ?? item.existing?.bomPartNumber ?? null,
+        partNumber: item.row.partNumber ?? item.existing?.partNumber ?? null,
+        category: item.row.category ?? item.existing?.category ?? null,
+        trackingMode: item.resolvedTrackingMode,
+        action: errors.length ? 'error' : item.existing ? 'update' : 'create',
+        warnings: item.warnings,
+        errors,
+        existingId: item.existing?.id || null,
+        updatedAt: item.existing?.updatedAt?.toISOString?.() || null,
+        row: item.row,
+      };
+    });
+
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify(plan))
+      .digest('hex');
+
+    return {
+      fingerprint,
+      items: plan,
+      created: plan.filter((p) => p.action === 'create').length,
+      updated: plan.filter((p) => p.action === 'update').length,
+      errors: plan.filter((p) => p.errors.length).length,
+    };
+  }
+
+  previewPartsImport(input: PartImportInput) {
+    return this.planPartsImport(input.rows);
+  }
+
+  async commitPartsImport(user: AuthUser, input: PartImportInput) {
+    if (!input.fingerprint || !input.idempotencyKey) {
+      throw new BadRequestException('必须先预览并提供幂等键');
+    }
+    const idempotencyKey = input.idempotencyKey;
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          actorId: user.id,
+          rows: input.rows.map((r) => this.normalizePartImportRow(r)),
+          fingerprint: input.fingerprint,
+        }),
+      )
+      .digest('hex');
+    const replay = (record: any) => {
+      if (record.requestHash !== requestHash) {
+        throw new ConflictException('导入幂等键已用于其他请求');
+      }
+      return record.result;
+    };
+    const existingBatch = await this.db.sparePartImportBatch.findUnique({
+      where: { id: idempotencyKey },
+    });
+    if (existingBatch) return replay(existingBatch);
+
+    try {
+      return await serializable(this.db, async (tx) => {
+        const previous = await tx.sparePartImportBatch.findUnique({
+          where: { id: idempotencyKey },
+        });
+        if (previous) return replay(previous);
+
+        const plan = await this.planPartsImport(input.rows, tx);
+        if (plan.fingerprint !== input.fingerprint) {
+          throw new ConflictException('数据在预览后发生变化，请重新预览');
+        }
+        if (plan.errors) {
+          throw new BadRequestException('预览存在错误，请修正后再导入');
+        }
+
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(73020261013::bigint)`;
+
+        const importedItems: {
+          id: string;
+          sku: string;
+          name: string;
+          bomPartNumber: string | null;
+          partNumber: string | null;
+          action: 'create' | 'update';
+        }[] = [];
+
+        for (const item of plan.items) {
+          const r = item.row;
+          const before = item.existingId
+            ? await tx.sparePart.findUnique({ where: { id: item.existingId } })
+            : null;
+          let sku = before?.sku || r.sku;
+          if (!sku) {
+            const seqRows = await tx.$queryRaw<
+              { number: bigint }[]
+            >`SELECT nextval('spare_part_number_sequence') AS number`;
+            sku = 'SP-' + String(seqRows[0].number).padStart(6, '0');
+          } else if (!before && /^SP-\d{6,9}$/.test(sku)) {
+            const number = Number(sku.slice(3));
+            if (number >= 1) {
+              await tx.$executeRaw`SELECT setval('spare_part_number_sequence', GREATEST((SELECT last_value FROM spare_part_number_sequence), ${number}::bigint), true)`;
+            }
+          }
+
+          const data = {
+            sku,
+            name: r.name,
+            category: r.category ?? before?.category ?? null,
+            manufacturer: r.manufacturer ?? before?.manufacturer ?? null,
+            model: r.model ?? before?.model ?? null,
+            bomPartNumber: r.bomPartNumber ?? before?.bomPartNumber ?? null,
+            partNumber: r.partNumber ?? before?.partNumber ?? null,
+            compatibleModels:
+              r.compatibleModels ?? before?.compatibleModels ?? null,
+            trackingMode: item.trackingMode,
+            unit: r.unit ?? before?.unit ?? '件',
+            minimumStock: r.minimumStock ?? before?.minimumStock ?? 0,
+            description: r.description ?? before?.description ?? null,
+            active: r.active ?? before?.active ?? true,
+          };
+
+          const after = before
+            ? await tx.sparePart.update({ where: { id: before.id }, data })
+            : await tx.sparePart.create({ data });
+
+          await writeActivity(
+            tx,
+            user,
+            'spare_part',
+            after.id,
+            before ? 'IMPORT_UPDATE' : 'IMPORT_CREATE',
+            before,
+            after,
+          );
+
+          importedItems.push({
+            id: after.id,
+            sku: after.sku,
+            name: after.name,
+            bomPartNumber: after.bomPartNumber,
+            partNumber: after.partNumber,
+            action: before ? 'update' : 'create',
+          });
+        }
+
+        const result = {
+          created: plan.created,
+          updated: plan.updated,
+          items: importedItems,
+        };
+
+        await tx.sparePartImportBatch.create({
+          data: {
+            id: idempotencyKey,
+            actorId: user.id,
+            actorName: user.name,
+            requestHash,
+            result,
+          },
+        });
+
+        return result;
+      });
+    } catch (error: any) {
+      if (error.code === 'P2002') {
+        const committed = await this.db.sparePartImportBatch.findUnique({
+          where: { id: idempotencyKey },
+        });
+        if (committed) return replay(committed);
+        throw new ConflictException('备件在导入期间发生变化，请重新预览');
+      }
+      throw error;
     }
   }
 

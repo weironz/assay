@@ -311,4 +311,147 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     });
     assert.equal(explicit.netbox.token, 'explicit_tok');
   });
+
+  it('备件批量导入 preview + commit 支持自动生成 SP 编号、按 BOM 物料号更新与幂等重放', async () => {
+    let seq = 10n;
+    const batches: Record<string, any> = {};
+    const existingRecord = {
+      id: 'sp-existing-1',
+      sku: 'SP-000001',
+      name: '三星 3.84TB NVMe 硬盘',
+      category: 'disk',
+      manufacturer: 'Samsung',
+      model: 'PM9A3',
+      bomPartNumber: '17G021417071AR',
+      partNumber: 'MZQL23T8HCLS-00A07',
+      compatibleModels: 'B200',
+      trackingMode: 'SERIALIZED',
+      unit: '块',
+      minimumStock: 2,
+      description: null,
+      active: true,
+      updatedAt: new Date('2026-12-30T00:00:00.000Z'),
+    };
+    const createdRows: any[] = [];
+    const updatedRows: any[] = [];
+
+    const tx: any = {
+      $executeRaw: async () => 1,
+      $queryRaw: async () => [{ number: ++seq }],
+      copDictionaryItem: {
+        findMany: async () => [
+          { kind: 'category', value: 'hgx-board', defaultTrackingMode: 'SERIALIZED', active: true },
+          { kind: 'category', value: 'disk', defaultTrackingMode: 'SERIALIZED', active: true },
+        ],
+      },
+      sparePart: {
+        findMany: async () => [existingRecord],
+        findUnique: async ({ where }: any) =>
+          where.id === existingRecord.id ? existingRecord : null,
+        create: async ({ data }: any) => {
+          const rec = { id: 'sp-new-' + createdRows.length, ...data };
+          createdRows.push(rec);
+          return rec;
+        },
+        update: async ({ where, data }: any) => {
+          const rec = { id: where.id, ...data };
+          updatedRows.push(rec);
+          return rec;
+        },
+      },
+      stockBalance: { findMany: async () => [] },
+      sparePartUnit: { findMany: async () => [] },
+      sparePartImportBatch: {
+        findUnique: async ({ where }: any) => batches[where.id] ?? null,
+        create: async ({ data }: any) => {
+          batches[data.id] = data;
+          return data;
+        },
+      },
+      businessActivity: { create: async () => ({}) },
+    };
+
+    const svc = new InventoryService(makeTxDb(tx) as any, {} as any);
+    const rows = [
+      {
+        name: 'B200 HGX GPU 基板',
+        category: 'hgx-board',
+        manufacturer: 'NVIDIA',
+        model: 'HGX-B200',
+        bomPartNumber: '04G550045011AR',
+        partNumber: '935-26287-00A0-000',
+        compatibleModels: 'B200',
+        unit: '块',
+        minimumStock: 2,
+      },
+      {
+        name: '三星 3.84TB U.2 NVMe 硬盘',
+        bomPartNumber: '17G021417071AR',
+        compatibleModels: 'B200, B300',
+        minimumStock: 4,
+      },
+    ];
+
+    const preview = await svc.previewPartsImport({ rows });
+    assert.equal(preview.created, 1);
+    assert.equal(preview.updated, 1);
+    assert.equal(preview.errors, 0);
+    assert.equal(preview.items[0].trackingMode, 'SERIALIZED');
+    assert.equal(preview.items[0].sku, null);
+    assert.equal(preview.items[1].action, 'update');
+    assert.equal(preview.items[1].sku, 'SP-000001');
+
+    const committed = await svc.commitPartsImport(adminUser, {
+      rows,
+      fingerprint: preview.fingerprint,
+      idempotencyKey: 'parts-import-key-0001',
+    });
+    assert.equal(committed.created, 1);
+    assert.equal(committed.updated, 1);
+    assert.equal(createdRows[0].sku, 'SP-000011');
+    assert.equal(createdRows[0].bomPartNumber, '04G550045011AR');
+    assert.equal(updatedRows[0].sku, 'SP-000001');
+    assert.equal(updatedRows[0].compatibleModels, 'B200, B300');
+    assert.equal(updatedRows[0].partNumber, 'MZQL23T8HCLS-00A07');
+
+    // 同幂等键同内容重放直接返回上次结果，不重复创建
+    const replayed = await svc.commitPartsImport(adminUser, {
+      rows,
+      fingerprint: preview.fingerprint,
+      idempotencyKey: 'parts-import-key-0001',
+    });
+    assert.deepEqual(replayed, committed);
+    assert.equal(createdRows.length, 1);
+
+    // 同幂等键不同内容返回冲突
+    await assert.rejects(
+      svc.commitPartsImport(adminUser, {
+        rows: [{ name: '另一个备件' }],
+        fingerprint: preview.fingerprint,
+        idempotencyKey: 'parts-import-key-0001',
+      }),
+      /幂等键已用于其他请求/,
+    );
+  });
+
+  it('备件批量导入 preview 拦截缺失名称、批次内重复 BOM 物料号与非法追踪模式', async () => {
+    const tx: any = {
+      copDictionaryItem: { findMany: async () => [] },
+      sparePart: { findMany: async () => [] },
+      stockBalance: { findMany: async () => [] },
+      sparePartUnit: { findMany: async () => [] },
+    };
+    const svc = new InventoryService(makeTxDb(tx) as any, {} as any);
+    const preview = await svc.previewPartsImport({
+      rows: [
+        { name: '', bomPartNumber: '04G550045011AR', trackingMode: 'INVALID' },
+        { name: '重复 BOM 备件', bomPartNumber: '04g550045011ar' },
+      ],
+    });
+    assert.equal(preview.errors, 2);
+    assert.equal(preview.items[0].action, 'error');
+    assert.match(preview.items[0].errors.join(' '), /名称不能为空/);
+    assert.match(preview.items[0].errors.join(' '), /追踪模式/);
+    assert.match(preview.items[1].errors.join(' '), /BOM 物料号重复/);
+  });
 });

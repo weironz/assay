@@ -27,6 +27,7 @@ const PartDetailPage = lazy(() => import('./features/cop/PartsPage').then(module
 const InventoryPage = lazy(() => import('./features/cop/InventoryPage'));
 const OrganizationPage = lazy(() => import('./features/cop/OrganizationPage'));
 const AssetImportPage = lazy(() => import('./features/cop/AssetImportPage'));
+const PartImportPage = lazy(() => import('./features/cop/PartImportPage'));
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage key="login" /> },
@@ -84,6 +85,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute permission="inventory:read">
             <PartsPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'spare-parts/import',
+        element: (
+          <ProtectedRoute permission="inventory:manage">
+            <PartImportPage />
           </ProtectedRoute>
         ),
       },

@@ -708,6 +708,7 @@ model SparePart {
   category         String?
   manufacturer     String?
   model            String?
+  bomPartNumber    String?
   partNumber       String?
   compatibleModels String?
   trackingMode     SparePartTrackingMode @default(BULK)
@@ -724,6 +725,8 @@ model SparePart {
 
   @@index([active, category])
   @@index([manufacturer, model])
+  @@index([bomPartNumber])
+  @@index([partNumber])
   @@map("spare_parts")
 }
 
@@ -898,6 +901,17 @@ model AssetImportBatch {
   createdAt   DateTime @default(now())
 
   @@map("asset_import_batches")
+}
+
+model SparePartImportBatch {
+  id          String   @id
+  actorId     String
+  actorName   String
+  requestHash String
+  result      Json
+  createdAt   DateTime @default(now())
+
+  @@map("spare_part_import_batches")
 }
 
 // Optional external identity; no external password is stored in Assay.

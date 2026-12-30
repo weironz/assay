@@ -61,6 +61,7 @@ export interface Part extends Named {
   category: string | null;
   manufacturer: string | null;
   model: string | null;
+  bomPartNumber: string | null;
   partNumber: string | null;
   compatibleModels: string | null;
   trackingMode: 'BULK' | 'SERIALIZED';
@@ -98,7 +99,16 @@ export interface SparePartUnit {
   updatedAt: string;
   sparePart: Pick<
     Part,
-    'id' | 'sku' | 'name' | 'category' | 'manufacturer' | 'model' | 'partNumber' | 'unit' | 'trackingMode'
+    | 'id'
+    | 'sku'
+    | 'name'
+    | 'category'
+    | 'manufacturer'
+    | 'model'
+    | 'bomPartNumber'
+    | 'partNumber'
+    | 'unit'
+    | 'trackingMode'
   >;
   warehouse: Pick<Warehouse, 'id' | 'code' | 'name'> | null;
   datacenter: Named | null;

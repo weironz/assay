@@ -16,6 +16,7 @@ import {
 } from './api';
 import DictionaryModal from './DictionaryModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
+import { downloadPartImportTemplate } from './part-import';
 import {
   Activity,
   Field,
@@ -52,7 +53,11 @@ function usePartFields(options?: Options, editing?: boolean): Field[] {
       type: 'combobox',
       options: dictionaryOptions(dicts?.models),
     },
-    { key: 'partNumber', placeholder: 'e.g. 04G550045011AR / MZQL23T8HCLS-00A07' },
+    { key: 'bomPartNumber', placeholder: 'e.g. 04G550045011AR' },
+    {
+      key: 'partNumber',
+      placeholder: 'e.g. 935-26287-00A0-000 / MZQL23T8HCLS-00A07',
+    },
     {
       key: 'compatibleModels',
       placeholder: 'e.g. B200, B300 / Micas-W6940',
@@ -154,6 +159,18 @@ export default function PartsPage() {
       <PageHeading title={t('cop.parts')} hint={t('cop.partsHint')}>
         {has('inventory:manage') && (
           <>
+            <button
+              type="button"
+              className={secondary}
+              onClick={() =>
+                downloadPartImportTemplate(options.data?.dictionaries)
+              }
+            >
+              {t('cop.downloadTemplate')}
+            </button>
+            <Link className={secondary} to="/spare-parts/import">
+              {t('cop.importParts')}
+            </Link>
             <button
               type="button"
               className={secondary}
@@ -325,6 +342,11 @@ export default function PartsPage() {
                 </td>
                 <td className="pr-4">
                   <div>{p.name}</div>
+                  {p.bomPartNumber && (
+                    <span className="mr-2 font-mono text-xs text-gray-400">
+                      BOM: {p.bomPartNumber}
+                    </span>
+                  )}
                   {p.partNumber && (
                     <span className="font-mono text-xs text-gray-400">
                       P/N: {p.partNumber}
@@ -526,6 +548,7 @@ export function PartDetailPage() {
                 'category',
                 'manufacturer',
                 'model',
+                'bomPartNumber',
                 'partNumber',
                 'compatibleModels',
                 'trackingMode',

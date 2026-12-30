@@ -33,6 +33,7 @@ import {
   InventoryInput,
   InventoryQuery,
   MembershipInput,
+  PartImportInput,
   PartInput,
   PartQuery,
   SparePartUnitQuery,
@@ -179,6 +180,19 @@ export class OperationsController {
     @Query() q: PartQuery,
   ) {
     return this.inventory.parts(q);
+  }
+  @Post('spare-parts/import/preview')
+  @RequirePermissions('inventory:manage')
+  previewPartsImport(@Body() d: PartImportInput) {
+    return this.inventory.previewPartsImport(d);
+  }
+  @Post('spare-parts/import/commit')
+  @RequirePermissions('inventory:manage')
+  commitPartsImport(
+    @CurrentUser() u: AuthUser,
+    @Body() d: PartImportInput,
+  ) {
+    return this.inventory.commitPartsImport(u, d);
   }
   @Get('spare-parts/:id') @RequirePermissions('inventory:read') part(
     @Param('id') id: string,

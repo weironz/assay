@@ -13,6 +13,12 @@ export const BUSINESS_ADAPTERS = {
     write: 'asset:manage',
     path: '/assets/import',
   },
+  part_import_batch: {
+    model: 'sparePartImportBatch',
+    read: 'inventory:manage',
+    write: 'inventory:manage',
+    path: '/spare-parts/import',
+  },
   asset: {
     model: 'asset',
     read: 'asset:read',

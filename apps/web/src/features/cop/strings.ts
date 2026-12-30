@@ -182,6 +182,16 @@ export const copEn = {
   targetDevice: 'Target device',
   faultyShort: 'Faulty',
   rmaShort: 'RMA',
+  bomPartNumber: 'BOM part number',
+  importParts: 'Import spare parts',
+  importPartsHint:
+    'Download the Excel template, fill in your spare parts, preview matching/validation, and import in batch.',
+  downloadTemplate: 'Download Excel template',
+  autoGenerate: 'Auto-generate',
+  importErrors: 'Errors',
+  importActionCreate: 'Create',
+  importActionUpdate: 'Update',
+  importActionError: 'Error',
 };
 export const copZhCN = {
   chooseOne: '请选择',
@@ -364,6 +374,16 @@ export const copZhCN = {
   targetDevice: '目标设备',
   faultyShort: '待修',
   rmaShort: 'RMA中',
+  bomPartNumber: 'BOM 物料号',
+  importParts: '批量导入备件',
+  importPartsHint:
+    '下载 Excel 模板并填写备件清单，上传后先预览校验（自动去重匹配 BOM 物料号与原厂料号），确认无误再批量导入。',
+  downloadTemplate: '下载 Excel 模板',
+  autoGenerate: '自动生成',
+  importErrors: '错误',
+  importActionCreate: '新增',
+  importActionUpdate: '更新',
+  importActionError: '错误',
 };
 export const copZhTW = {
   chooseOne: '請選擇',
@@ -546,6 +566,16 @@ export const copZhTW = {
   targetDevice: '目標設備',
   faultyShort: '待修',
   rmaShort: 'RMA中',
+  bomPartNumber: 'BOM 物料號',
+  importParts: '批次匯入備件',
+  importPartsHint:
+    '下載 Excel 範本並填寫備件清單，上傳後先預覽校驗（自動比對 BOM 物料號與原廠料號），確認無誤再批次匯入。',
+  downloadTemplate: '下載 Excel 範本',
+  autoGenerate: '自動產生',
+  importErrors: '錯誤',
+  importActionCreate: '新增',
+  importActionUpdate: '更新',
+  importActionError: '錯誤',
 };
 export const copTh = {
   chooseOne: 'เลือกตัวเลือก',
@@ -728,4 +758,14 @@ export const copTh = {
   targetDevice: 'อุปกรณ์ปลายทาง',
   faultyShort: 'รอซ่อม',
   rmaShort: 'RMA',
+  bomPartNumber: 'รหัส BOM',
+  importParts: 'นำเข้าอะไหล่แบบชุด',
+  importPartsHint:
+    'ดาวน์โหลดเทมเพลต Excel กรอกรายการอะไหล่ ตรวจสอบผลก่อนนำเข้าเพื่อสร้างหรืออัปเดตอัตโนมัติ',
+  downloadTemplate: 'ดาวน์โหลดเทมเพลต Excel',
+  autoGenerate: 'สร้างอัตโนมัติ',
+  importErrors: 'ข้อผิดพลาด',
+  importActionCreate: 'สร้างใหม่',
+  importActionUpdate: 'อัปเดต',
+  importActionError: 'ผิดพลาด',
 };
