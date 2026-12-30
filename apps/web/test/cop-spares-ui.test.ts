@@ -16,7 +16,7 @@ describe('COP P1+P2 备件、字典与 SN RMA 前端约定', () => {
     expect(Object.keys(copTh).sort()).toEqual(enKeys);
   });
 
-  test('库存视图路由与左侧导航包含 SN 单件与 RMA 视图及备件批量导入入口', () => {
+  test('库存视图路由与左侧导航包含 SN 单件与 RMA 视图，备件导入直接挂在备件目录弹窗内', () => {
     expect(inventoryView(new URLSearchParams('view=units'))).toBe('units');
     expect(inventoryView(new URLSearchParams('view=balances'))).toBe('balances');
     expect(inventoryView(new URLSearchParams('view=warehouses'))).toBe('warehouses');
@@ -24,7 +24,7 @@ describe('COP P1+P2 备件、字典与 SN RMA 前端约定', () => {
 
     const spares = BUSINESS_MODULES.find((m) => m.id === 'spares');
     expect(spares?.items.map((i) => i.to)).toContain('/inventory?view=units');
-    expect(spares?.items.map((i) => i.to)).toContain('/spare-parts/import');
+    expect(spares?.items.map((i) => i.to)).not.toContain('/spare-parts/import');
   });
 
   test('生成的 Excel 备件导入模板可直接回读并准确映射 BOM 物料号与原厂料号', async () => {

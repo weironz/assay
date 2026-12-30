@@ -62,11 +62,6 @@ export const BUSINESS_MODULES: BusinessModule[] = [
         permission: 'inventory:read',
       },
       {
-        to: '/spare-parts/import',
-        labelKey: 'cop.importParts',
-        permission: 'inventory:manage',
-      },
-      {
         to: '/inventory?view=balances',
         labelKey: 'cop.balances',
         permission: 'inventory:read',

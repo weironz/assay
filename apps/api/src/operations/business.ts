@@ -17,7 +17,7 @@ export const BUSINESS_ADAPTERS = {
     model: 'sparePartImportBatch',
     read: 'inventory:manage',
     write: 'inventory:manage',
-    path: '/spare-parts/import',
+    path: '/spare-parts',
   },
   asset: {
     model: 'asset',

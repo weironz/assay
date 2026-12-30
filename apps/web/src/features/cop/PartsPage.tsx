@@ -15,8 +15,8 @@ import {
   useCopQuery,
 } from './api';
 import DictionaryModal from './DictionaryModal';
+import PartImportModal from './PartImportModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
-import { downloadPartImportTemplate } from './part-import';
 import {
   Activity,
   Field,
@@ -99,6 +99,7 @@ export default function PartsPage() {
     [lowStock, setLowStock] = useState(false),
     [page, setPage] = useState(1),
     [creating, setCreating] = useState(false),
+    [importing, setImporting] = useState(false),
     [editingPart, setEditingPart] = useState<Part | null>(null),
     [dictOpen, setDictOpen] = useState(false);
 
@@ -162,15 +163,10 @@ export default function PartsPage() {
             <button
               type="button"
               className={secondary}
-              onClick={() =>
-                downloadPartImportTemplate(options.data?.dictionaries)
-              }
+              onClick={() => setImporting(true)}
             >
-              {t('cop.downloadTemplate')}
-            </button>
-            <Link className={secondary} to="/spare-parts/import">
               {t('cop.importParts')}
-            </Link>
+            </button>
             <button
               type="button"
               className={secondary}
@@ -460,6 +456,12 @@ export default function PartsPage() {
             await api.put('/spare-parts/' + editingPart.id, data);
             await qc.invalidateQueries({ queryKey: ['cop'] });
           }}
+        />
+      )}
+      {importing && (
+        <PartImportModal
+          dictionaries={options.data?.dictionaries}
+          onClose={() => setImporting(false)}
         />
       )}
       {dictOpen && <DictionaryModal onClose={() => setDictOpen(false)} />}
