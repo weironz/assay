@@ -27,4 +27,4 @@ EXPOSE 3000
 # Existing db-push-only databases must be verified and baselined before upgrading.
 # The named node_modules volume masks the image's dependencies. Reconcile it with
 # the mounted lockfile and regenerate Prisma Client before compiling on each start.
-CMD ["sh", "-c", "pnpm install --frozen-lockfile --ignore-scripts && pnpm prisma generate && pnpm prisma migrate deploy && pnpm db:seed:dev && exec pnpm start:dev"]
+CMD ["sh", "-c", "pnpm install --store-dir /root/.local/share/pnpm/store --frozen-lockfile --ignore-scripts && pnpm prisma generate && pnpm prisma migrate deploy && pnpm db:seed:dev && exec pnpm start:dev"]
