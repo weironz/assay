@@ -682,9 +682,11 @@ export function PartDetailPage() {
             </button>
           </>
         )}
-        <Link className={secondary} to={'/inventory?sparePartId=' + id}>
-          {t('cop.newOperation')}
-        </Link>
+        {(has('inventory:operate') || has('inventory:manage')) && (
+          <Link className={secondary} to={'/inventory?sparePartId=' + id}>
+            {t('cop.newOperation')}
+          </Link>
+        )}
       </PageHeading>
       {deleteMut.isError && <Failure error={deleteMut.error} />}
       <div className="grid gap-5 xl:grid-cols-2">
@@ -779,7 +781,7 @@ export function PartDetailPage() {
                   {u.rmaNumber ? ` · RMA: ${u.rmaNumber}` : ''}
                   {u.replacedBySerial ? ` → ${u.replacedBySerial}` : ''}
                 </p>
-                {has('inventory:manage') && (
+                {(has('inventory:operate') || has('inventory:manage')) && (
                   <div className="mt-2 flex flex-wrap gap-3 text-xs">
                     {u.status === 'INSTALLED' && (
                       <button

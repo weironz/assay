@@ -30,7 +30,7 @@ export default function TicketSparesCard({
   const [swapOpen, setSwapOpen] = useState(false);
 
   const canRead = has('inventory:read');
-  const canManage = has('inventory:manage');
+  const canOperate = has('inventory:operate') || has('inventory:manage');
 
   const ops = useCopQuery<Page<StockOperation>>(
     '/inventory/operations',
@@ -50,7 +50,7 @@ export default function TicketSparesCard({
     <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-gray-500">{t('cop.ticketSpares')}</span>
-        {canManage && (
+        {canOperate && (
           <button
             type="button"
             onClick={() => setSwapOpen(true)}

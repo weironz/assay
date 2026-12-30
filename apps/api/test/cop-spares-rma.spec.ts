@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { AssetsService } from '../src/operations/assets.service';
 import { InventoryService } from '../src/operations/inventory.service';
 import { parseConfig } from '../src/config/schema';
+import { SYSTEM_ROLE_PERMISSIONS } from '../src/auth/role-policy';
 
 const adminUser: any = {
   id: 'u-admin',
@@ -12,6 +13,7 @@ const adminUser: any = {
     'asset:read',
     'asset:manage',
     'inventory:read',
+    'inventory:operate',
     'inventory:manage',
     'platform:directory',
     'ticket:read',
@@ -576,5 +578,32 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
       }),
       /正常可用库存中/,
     );
+  });
+
+  it('备件三档角色权限基线正确，且一线运维不可执行入库/调拨/盘点/冲销', async () => {
+    assert.deepEqual(SYSTEM_ROLE_PERMISSIONS.inventory_viewer, ['inventory:read']);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_operator.includes('inventory:operate'), true);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_operator.includes('inventory:manage'), false);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_manager.includes('inventory:operate'), true);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.inventory_manager.includes('inventory:manage'), true);
+    assert.equal(SYSTEM_ROLE_PERMISSIONS.admin.includes('inventory:operate'), true);
+
+    const operatorUser: any = {
+      id: 'u-op',
+      name: 'Ops',
+      roles: ['inventory_operator'],
+      permissions: SYSTEM_ROLE_PERMISSIONS.inventory_operator,
+    };
+    const svc = new InventoryService({} as any, {} as any);
+    for (const type of ['RECEIVE', 'TRANSFER', 'ADJUST', 'REVERSAL']) {
+      await assert.rejects(
+        svc.post(operatorUser, {
+          type,
+          reason: '越权测试',
+          idempotencyKey: `op-forbid-${type.toLowerCase()}-0001`,
+        }),
+        /缺少权限: inventory:manage/,
+      );
+    }
   });
 });

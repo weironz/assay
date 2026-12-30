@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
+import { useAuth } from '../../stores/auth';
 import { requestId } from './ids';
 import {
   Asset,
@@ -15,6 +16,7 @@ import {
 import { Failure, button, input, secondary } from './ui';
 
 const TYPES = ['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST'] as const;
+const OPERATOR_TYPES = ['ISSUE', 'RETURN'] as const;
 
 export interface StockOperationModalProps {
   warehouses: Warehouse[];
@@ -48,6 +50,9 @@ export default function StockOperationModal({
   onSuccess,
 }: StockOperationModalProps) {
   const { t } = useTranslation();
+  const { has } = useAuth();
+  const canManage = has('inventory:manage');
+  const availableTypes = canManage ? TYPES : OPERATOR_TYPES;
   const qc = useQueryClient();
 
   const activeWarehouses = useMemo(
@@ -65,7 +70,13 @@ export default function StockOperationModal({
   }, [assets, lockedTicket]);
 
   const [type, setType] = useState<(typeof TYPES)[number]>(
-    lockedTicket ? 'ISSUE' : initialType ?? 'RECEIVE',
+    lockedTicket
+      ? 'ISSUE'
+      : initialType && (availableTypes as readonly string[]).includes(initialType)
+        ? initialType
+        : canManage
+          ? 'RECEIVE'
+          : 'ISSUE',
   );
   const [sparePartId, setSparePartId] = useState(initialPartId);
   const [warehouseId, setWarehouseId] = useState(defaultWarehouseId);
@@ -253,7 +264,7 @@ export default function StockOperationModal({
                   setType(e.target.value as (typeof TYPES)[number])
                 }
               >
-                {TYPES.filter((v) => !(isSerialized && v === 'ADJUST')).map(
+                {availableTypes.filter((v) => !(isSerialized && v === 'ADJUST')).map(
                   (v) => (
                     <option key={v} value={v}>
                       {t('cop.' + v)}

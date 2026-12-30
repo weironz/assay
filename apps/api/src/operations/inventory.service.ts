@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -1278,6 +1279,15 @@ export class InventoryService {
   }
 
   async post(user: AuthUser, dto: InventoryInput) {
+    if (
+      dto.type !== 'ISSUE' &&
+      dto.type !== 'RETURN' &&
+      !user.permissions.includes('inventory:manage')
+    ) {
+      throw new ForbiddenException(
+        '缺少权限: inventory:manage（仅仓库管理员可执行入库、调拨、盘点与冲销）',
+      );
+    }
     const reason = dto.reason.trim();
     if (!reason) throw new BadRequestException('必须填写业务原因');
     const serialNumbers = this.normalizeSerials(dto.serialNumbers);

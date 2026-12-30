@@ -17,6 +17,7 @@ const PERMISSIONS: [string, string][] = [
   ['asset:read', '查看资产'],
   ['asset:manage', '管理资产'],
   ['inventory:read', '查看备件与库存'],
+  ['inventory:operate', '备件领用、退回与故障 RMA 操作'],
   ['inventory:manage', '管理备件与库存'],
   ['organization:manage', '管理组织'],
   ['platform:directory', '查看业务人员目录'],

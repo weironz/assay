@@ -40,6 +40,7 @@ import {
 export default function InventoryPage() {
   const { t } = useTranslation();
   const { has } = useAuth();
+  const canOperate = has('inventory:operate') || has('inventory:manage');
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = inventoryView(params);
@@ -306,7 +307,7 @@ export default function InventoryPage() {
               >
                 {t('cop.export')}
               </button>
-              {has('inventory:manage') && (
+              {canOperate && (
                 <button
                   type="button"
                   className={button}
@@ -317,7 +318,7 @@ export default function InventoryPage() {
               )}
             </>
           )}
-          {tab === 'units' && has('inventory:manage') && (
+          {tab === 'units' && canOperate && (
             <button
               type="button"
               className={button}
@@ -575,7 +576,7 @@ export default function InventoryPage() {
                 <th className="whitespace-nowrap pb-2.5 pr-4">
                   {t('cop.warrantyUntil')}
                 </th>
-                {has('inventory:manage') && (
+                {canOperate && (
                   <th className="whitespace-nowrap pb-2.5 text-right">
                     {t('cop.rmaAction')}
                   </th>
@@ -652,7 +653,7 @@ export default function InventoryPage() {
                   <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
                     {u.warrantyUntil?.slice(0, 10) || '—'}
                   </td>
-                  {has('inventory:manage') && (
+                  {canOperate && (
                     <td className="whitespace-nowrap py-2.5 text-right text-xs">
                       {u.status === 'INSTALLED' && (
                         <button
