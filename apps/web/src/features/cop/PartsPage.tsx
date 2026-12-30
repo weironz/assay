@@ -36,11 +36,6 @@ function usePartFields(options?: Options, editing?: boolean): Field[] {
   const { t } = useTranslation();
   const dicts = options?.dictionaries;
   return [
-    {
-      key: 'sku',
-      required: !!editing,
-      placeholder: editing ? undefined : t('cop.autoSkuHint'),
-    },
     { key: 'name', required: true },
     {
       key: 'category',
@@ -57,7 +52,7 @@ function usePartFields(options?: Options, editing?: boolean): Field[] {
       type: 'combobox',
       options: dictionaryOptions(dicts?.models),
     },
-    { key: 'partNumber', placeholder: 'e.g. MZQL23T8HCLS-00A07 / 3182-887-A1' },
+    { key: 'partNumber', placeholder: 'e.g. 04G550045011AR / MZQL23T8HCLS-00A07' },
     {
       key: 'compatibleModels',
       placeholder: 'e.g. B200, B300 / Micas-W6940',
@@ -73,6 +68,12 @@ function usePartFields(options?: Options, editing?: boolean): Field[] {
     },
     { key: 'unit', required: true },
     { key: 'minimumStock', type: 'number' },
+    {
+      key: 'sku',
+      required: !!editing,
+      readonly: !!editing,
+      placeholder: editing ? undefined : t('cop.autoSkuHint'),
+    },
     { key: 'active', type: 'checkbox' },
     { key: 'description', type: 'textarea' },
   ];
