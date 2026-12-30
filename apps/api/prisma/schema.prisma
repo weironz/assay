@@ -705,6 +705,7 @@ model SparePart {
   id               String                @id @default(cuid())
   sku              String                @unique
   name             String
+  warehouseId      String?
   category         String?
   manufacturer     String?
   model            String?
@@ -718,6 +719,7 @@ model SparePart {
   active           Boolean               @default(true)
   createdAt        DateTime              @default(now())
   updatedAt        DateTime              @updatedAt
+  warehouse        Warehouse?            @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
   balances         StockBalance[]
   movements        StockMovement[]
   operations       InventoryOperation[]
@@ -725,6 +727,7 @@ model SparePart {
 
   @@index([active, category])
   @@index([manufacturer, model])
+  @@index([warehouseId])
   @@index([bomPartNumber])
   @@index([partNumber])
   @@map("spare_parts")
@@ -740,6 +743,7 @@ model Warehouse {
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   department   Department?     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  spareParts   SparePart[]
   balances     StockBalance[]
   movements    StockMovement[]
   units        SparePartUnit[]

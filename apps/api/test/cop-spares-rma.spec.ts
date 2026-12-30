@@ -62,6 +62,14 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     const tx: any = {
       $executeRaw: async () => 1,
       $queryRaw: async () => [{ number: 7n }],
+      warehouse: {
+        findUnique: async () => ({
+          id: 'wh-greenstor',
+          code: 'GREENSTOR',
+          name: 'greenstor',
+          active: true,
+        }),
+      },
       copDictionaryItem: {
         findFirst: async () => ({ defaultTrackingMode: 'SERIALIZED' }),
       },
@@ -74,8 +82,17 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
       businessActivity: { create: async () => ({}) },
     };
     const svc = new InventoryService(makeTxDb(tx) as any, {} as any);
+    await assert.rejects(
+      svc.savePart(adminUser, {
+        name: '未选仓库备件',
+        unit: '块',
+        minimumStock: 1,
+      }),
+      /请选择所属仓库/,
+    );
     const created = await svc.savePart(adminUser, {
       name: 'B300 HGX 基板',
+      warehouseId: 'wh-greenstor',
       category: 'hgx-board',
       manufacturer: 'NVIDIA',
       model: 'HGX-B300',
@@ -85,6 +102,7 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
       minimumStock: 2,
     });
     assert.equal(created.sku, 'SP-000007');
+    assert.equal(createdData.warehouseId, 'wh-greenstor');
     assert.equal(createdData.trackingMode, 'SERIALIZED');
     assert.equal(createdData.partNumber, 'HGX-B300');
     assert.equal(createdData.compatibleModels, 'B300');
@@ -318,6 +336,7 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     const existingRecord = {
       id: 'sp-existing-1',
       sku: 'SP-000001',
+      warehouseId: 'wh-greenstor',
       name: '三星 3.84TB NVMe 硬盘',
       category: 'disk',
       manufacturer: 'Samsung',
@@ -338,6 +357,11 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     const tx: any = {
       $executeRaw: async () => 1,
       $queryRaw: async () => [{ number: ++seq }],
+      warehouse: {
+        findMany: async () => [
+          { id: 'wh-greenstor', code: 'GREENSTOR', name: 'greenstor', active: true },
+        ],
+      },
       copDictionaryItem: {
         findMany: async () => [
           { kind: 'category', value: 'hgx-board', defaultTrackingMode: 'SERIALIZED', active: true },
@@ -392,23 +416,29 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
       },
     ];
 
-    const preview = await svc.previewPartsImport({ rows });
+    const preview = await svc.previewPartsImport({
+      rows,
+      warehouseId: 'wh-greenstor',
+    });
     assert.equal(preview.created, 1);
     assert.equal(preview.updated, 1);
     assert.equal(preview.errors, 0);
     assert.equal(preview.items[0].trackingMode, 'SERIALIZED');
+    assert.equal(preview.items[0].warehouseId, 'wh-greenstor');
     assert.equal(preview.items[0].sku, null);
     assert.equal(preview.items[1].action, 'update');
     assert.equal(preview.items[1].sku, 'SP-000001');
 
     const committed = await svc.commitPartsImport(adminUser, {
       rows,
+      warehouseId: 'wh-greenstor',
       fingerprint: preview.fingerprint,
       idempotencyKey: 'parts-import-key-0001',
     });
     assert.equal(committed.created, 1);
     assert.equal(committed.updated, 1);
     assert.equal(createdRows[0].sku, 'SP-000011');
+    assert.equal(createdRows[0].warehouseId, 'wh-greenstor');
     assert.equal(createdRows[0].bomPartNumber, '04G550045011AR');
     assert.equal(updatedRows[0].sku, 'SP-000001');
     assert.equal(updatedRows[0].compatibleModels, 'B200, B300');
@@ -417,6 +447,7 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     // 同幂等键同内容重放直接返回上次结果，不重复创建
     const replayed = await svc.commitPartsImport(adminUser, {
       rows,
+      warehouseId: 'wh-greenstor',
       fingerprint: preview.fingerprint,
       idempotencyKey: 'parts-import-key-0001',
     });
@@ -427,6 +458,7 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     await assert.rejects(
       svc.commitPartsImport(adminUser, {
         rows: [{ name: '另一个备件' }],
+        warehouseId: 'wh-greenstor',
         fingerprint: preview.fingerprint,
         idempotencyKey: 'parts-import-key-0001',
       }),
@@ -434,8 +466,9 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     );
   });
 
-  it('备件批量导入 preview 拦截缺失名称、批次内重复 BOM 物料号与非法追踪模式', async () => {
+  it('备件批量导入 preview 拦截缺失名称、缺失仓库、批次内重复 BOM 物料号与非法追踪模式', async () => {
     const tx: any = {
+      warehouse: { findMany: async () => [] },
       copDictionaryItem: { findMany: async () => [] },
       sparePart: { findMany: async () => [] },
       stockBalance: { findMany: async () => [] },
@@ -452,6 +485,7 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     assert.equal(preview.items[0].action, 'error');
     assert.match(preview.items[0].errors.join(' '), /名称不能为空/);
     assert.match(preview.items[0].errors.join(' '), /追踪模式/);
+    assert.match(preview.items[0].errors.join(' '), /所属仓库/);
     assert.match(preview.items[1].errors.join(' '), /BOM 物料号重复/);
   });
 });

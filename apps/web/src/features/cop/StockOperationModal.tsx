@@ -274,6 +274,9 @@ export default function StockOperationModal({
                 const nextId = e.target.value;
                 setSparePartId(nextId);
                 const nextPart = activeParts.find((p) => p.id === nextId);
+                if (nextPart?.warehouseId) {
+                  setWarehouseId(nextPart.warehouseId);
+                }
                 if (nextPart?.trackingMode === 'SERIALIZED' && type === 'ADJUST') {
                   setType('RECEIVE');
                 }

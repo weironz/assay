@@ -263,11 +263,27 @@ function ColumnFilterHeader({
   );
 }
 
-function usePartFields(options?: Options, editing?: boolean): Field[] {
+function usePartFields(
+  options?: Options,
+  warehouses: Warehouse[] = [],
+  editing?: boolean,
+): Field[] {
   const { t } = useTranslation();
   const dicts = options?.dictionaries;
+  const warehouseOptions = warehouses
+    .filter((w) => w.active || editing)
+    .map((w) => ({
+      value: w.id,
+      label: `${w.name} (${w.code})${w.active ? '' : ' · ' + t('cop.inactive')}`,
+    }));
   return [
     { key: 'name', required: true },
+    {
+      key: 'warehouseId',
+      type: 'select',
+      required: true,
+      options: warehouseOptions,
+    },
     {
       key: 'category',
       type: 'combobox',
@@ -312,6 +328,7 @@ export default function PartsPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState(''),
     [draft, setDraft] = useState(''),
+    [warehouseFilter, setWarehouseFilter] = useState(''),
     [category, setCategory] = useState(''),
     [manufacturer, setManufacturer] = useState(''),
     [model, setModel] = useState(''),
@@ -325,11 +342,17 @@ export default function PartsPage() {
     [dictOpen, setDictOpen] = useState(false);
 
   const options = useCopQuery<Options>('/platform/options');
-  const createFields = usePartFields(options.data, false);
-  const editFields = usePartFields(options.data, true);
+  const warehouses = useCopQuery<Warehouse[]>('/warehouses');
+  const activeWarehouses = useMemo(
+    () => (warehouses.data ?? []).filter((w) => w.active),
+    [warehouses.data],
+  );
+  const createFields = usePartFields(options.data, warehouses.data ?? [], false);
+  const editFields = usePartFields(options.data, warehouses.data ?? [], true);
 
   const parts = useCopQuery<Page<Part>>('/spare-parts', {
     search: search || undefined,
+    warehouseId: warehouseFilter || undefined,
     category: category || undefined,
     manufacturer: manufacturer || undefined,
     model: model || undefined,
@@ -347,6 +370,7 @@ export default function PartsPage() {
   const resetFilters = () => {
     setDraft('');
     setSearch('');
+    setWarehouseFilter('');
     setCategory('');
     setManufacturer('');
     setModel('');
@@ -355,6 +379,15 @@ export default function PartsPage() {
     setLowStock(false);
     setPage(1);
   };
+
+  const warehouseOptions = useMemo(
+    () =>
+      (warehouses.data ?? []).map((w) => ({
+        value: w.id,
+        label: `${w.name} (${w.code})`,
+      })),
+    [warehouses.data],
+  );
 
   const categoryOptions = useMemo(
     () =>
@@ -397,6 +430,15 @@ export default function PartsPage() {
       clear: () => {
         setDraft('');
         setSearch('');
+        setPage(1);
+      },
+    });
+  if (warehouseFilter)
+    activeTags.push({
+      key: 'warehouse',
+      label: `${t('cop.warehouseId')}: ${warehouses.data?.find((w) => w.id === warehouseFilter)?.name || warehouseFilter}`,
+      clear: () => {
+        setWarehouseFilter('');
         setPage(1);
       },
     });
@@ -573,6 +615,17 @@ export default function PartsPage() {
               <th className="whitespace-nowrap pb-2.5 pr-4">{t('cop.sku')}</th>
               <th className="whitespace-nowrap pb-2.5 pr-4">{t('cop.name')}</th>
               <ColumnFilterHeader
+                label={t('cop.warehouseId')}
+                value={warehouseFilter}
+                options={warehouseOptions}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setWarehouseFilter(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
                 label={t('cop.category')}
                 value={category}
                 options={categoryOptions}
@@ -675,6 +728,9 @@ export default function PartsPage() {
                 </td>
                 <td className="min-w-44 py-2.5 pr-4 font-medium">{p.name}</td>
                 <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
+                  {p.warehouse?.name || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
                   {p.category || '—'}
                 </td>
                 <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
@@ -761,10 +817,16 @@ export default function PartsPage() {
       {creating && (
         <ResourceForm
           title={t('cop.newPart')}
-          hint={t('cop.autoSkuHint')}
+          hint={
+            activeWarehouses.length === 0
+              ? t('cop.noActiveWarehouse')
+              : t('cop.autoSkuHint')
+          }
           fields={createFields}
           initial={{
             active: true,
+            warehouseId:
+              activeWarehouses.length === 1 ? activeWarehouses[0].id : '',
             unit: t('cop.defaultUnit'),
             minimumStock: 0,
           }}
@@ -791,6 +853,7 @@ export default function PartsPage() {
       {importing && (
         <PartImportModal
           dictionaries={options.data?.dictionaries}
+          warehouses={warehouses.data ?? []}
           onClose={() => setImporting(false)}
         />
       )}
@@ -814,7 +877,7 @@ export function PartDetailPage() {
 
   const options = useCopQuery<Options>('/platform/options');
   const warehouses = useCopQuery<Warehouse[]>('/warehouses');
-  const editFields = usePartFields(options.data, true);
+  const editFields = usePartFields(options.data, warehouses.data ?? [], true);
   const part = useCopQuery<Part>('/spare-parts/' + id);
   const ledger = useCopQuery<Page<StockOperation>>('/inventory/operations', {
     sparePartId: id,
@@ -874,6 +937,10 @@ export function PartDetailPage() {
       <div className="grid gap-5 xl:grid-cols-2">
         <section className={panel}>
           <dl className="grid grid-cols-2 gap-4">
+            <div>
+              <dt className="text-xs text-gray-400">{t('cop.warehouseId')}</dt>
+              <dd className="mt-1 text-sm">{p.warehouse?.name ?? '—'}</dd>
+            </div>
             {(
               [
                 'sku',

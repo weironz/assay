@@ -65,6 +65,8 @@ export interface Balance {
 }
 export interface Part extends Named {
   sku: string;
+  warehouseId: string | null;
+  warehouse?: Warehouse | null;
   category: string | null;
   manufacturer: string | null;
   model: string | null;

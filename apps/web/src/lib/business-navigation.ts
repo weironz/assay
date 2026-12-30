@@ -62,18 +62,13 @@ export const BUSINESS_MODULES: BusinessModule[] = [
         permission: 'inventory:read',
       },
       {
-        to: '/inventory?view=balances',
-        labelKey: 'cop.balances',
+        to: '/inventory?view=operations',
+        labelKey: 'cop.operations',
         permission: 'inventory:read',
       },
       {
         to: '/inventory?view=units',
         labelKey: 'cop.units',
-        permission: 'inventory:read',
-      },
-      {
-        to: '/inventory?view=operations',
-        labelKey: 'cop.operations',
         permission: 'inventory:read',
       },
       {

@@ -4,6 +4,7 @@ import { csvRows, records, zipBounds } from './import';
 export interface PartImportRow {
   sku?: string;
   name: string;
+  warehouse?: string;
   category?: string;
   manufacturer?: string;
   model?: string;
@@ -133,6 +134,7 @@ export async function buildPartImportTemplateWorkbook(
     ['最低库存', '选填', '低库存告警阈值，非负整数，留空默认为 0。'],
     ['备件编码(留空自动生成)', '选填', '留空时系统自动生成 SP-000001 流水号；更新已有备件时可填原编码或依赖 BOM 物料号自动匹配。'],
     ['说明', '选填', '备注用途、替代料或采购说明。'],
+    ['所属仓库', '选填', '可省略（导入时自动归属到弹窗中选择的仓库）；如需一次导入多个分公司仓库，可加“所属仓库”列填写仓库编码或名称。'],
     ['', '', ''],
     ['去重与更新规则', '', '导入时按：备件编码 → BOM物料号 → 原厂料号(P/N) → 名称+型号 的顺序匹配现有备件；匹配到则更新非空字段，未匹配则自动新增并分配 SP 编号。单批最多 500 行。'],
   ]);
@@ -273,6 +275,7 @@ export function mapPartImportRows(
     };
 
     const name = pick('备件名称', '備件名稱', '名称', '名稱', 'name', 'part_name', 'part name');
+    const warehouse = pick('所属仓库', '所屬倉庫', '仓库', '倉庫', 'warehouse', 'warehouse_code', 'warehouseCode');
     const sku = pick('备件编码', '備件編碼', '备件编号', '備件編號', '编码', '編碼', 'sku');
     const category = pick('分类', '分類', '类别', '類別', 'category');
     const manufacturer = pick('厂商', '廠商', '品牌', '原厂', '原廠', 'manufacturer', 'vendor', 'brand');
@@ -335,6 +338,7 @@ export function mapPartImportRows(
 
     const hasAnyValue = [
       name,
+      warehouse,
       sku,
       category,
       manufacturer,
@@ -351,6 +355,7 @@ export function mapPartImportRows(
 
     mapped.push({
       name,
+      ...(warehouse ? { warehouse } : {}),
       ...(sku ? { sku } : {}),
       ...(category ? { category } : {}),
       ...(manufacturer ? { manufacturer } : {}),

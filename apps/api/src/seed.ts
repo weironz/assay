@@ -116,7 +116,19 @@ async function main() {
     update: {},
     create: { name: 'datazone' },
   });
-  console.log('✅ Seed 完成：权限/角色/admin/默认队列/类型/分类/机房');
+
+  // 默认总备件仓库
+  await prisma.warehouse.upsert({
+    where: { code: 'GREENSTOR' },
+    update: {},
+    create: {
+      code: 'GREENSTOR',
+      name: 'greenstor',
+      location: 'GreenStor 总备件库',
+      active: true,
+    },
+  });
+  console.log('✅ Seed 完成：权限/角色/admin/默认队列/类型/分类/机房/默认仓库');
 }
 
 main()

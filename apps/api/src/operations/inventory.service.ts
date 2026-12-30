@@ -126,9 +126,14 @@ export class InventoryService {
           : {}),
       ...(query.warehouseId
         ? {
-            balances: {
-              some: { warehouseId: query.warehouseId, quantity: { gt: 0 } },
-            },
+            OR: [
+              { warehouseId: query.warehouseId },
+              {
+                balances: {
+                  some: { warehouseId: query.warehouseId, quantity: { gt: 0 } },
+                },
+              },
+            ],
           }
         : {}),
       ...(search
@@ -212,7 +217,10 @@ export class InventoryService {
       const [all, facets] = await Promise.all([
         this.db.sparePart.findMany({
           where,
-          include: { balances: { include: { warehouse: true } } },
+          include: {
+            warehouse: true,
+            balances: { include: { warehouse: true } },
+          },
           orderBy: { sku: 'asc' },
         }),
         this.partFacets(),
@@ -240,7 +248,10 @@ export class InventoryService {
     const [items, total, facets] = await Promise.all([
       this.db.sparePart.findMany({
         where,
-        include: { balances: { include: { warehouse: true } } },
+        include: {
+          warehouse: true,
+          balances: { include: { warehouse: true } },
+        },
         orderBy: { sku: 'asc' },
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
@@ -265,7 +276,10 @@ export class InventoryService {
   async part(id: string) {
     const part = await this.db.sparePart.findUnique({
       where: { id },
-      include: { balances: { include: { warehouse: true } } },
+      include: {
+        warehouse: true,
+        balances: { include: { warehouse: true } },
+      },
     });
     if (!part) throw new NotFoundException('备件不存在');
     const unitCounts = await this.attachUnitCounts([part]);
@@ -312,6 +326,17 @@ export class InventoryService {
           }
         }
 
+        const warehouseId = dto.warehouseId?.trim() || before?.warehouseId || null;
+        if (!warehouseId) {
+          throw new BadRequestException('请选择所属仓库');
+        }
+        const warehouse = await tx.warehouse.findUnique({
+          where: { id: warehouseId },
+        });
+        if (!warehouse || (!warehouse.active && warehouseId !== before?.warehouseId)) {
+          throw new BadRequestException('所属仓库不存在或已停用');
+        }
+
         const category = dto.category?.trim() || null;
         let trackingMode: SparePartTrackingMode =
           (dto.trackingMode as SparePartTrackingMode) ??
@@ -346,6 +371,7 @@ export class InventoryService {
         const data = {
           sku,
           name: dto.name.trim(),
+          warehouseId,
           unit: dto.unit.trim(),
           minimumStock: dto.minimumStock,
           category,
@@ -438,6 +464,7 @@ export class InventoryService {
     return {
       sku: clean(row.sku)?.toUpperCase(),
       name: clean(row.name) || '',
+      warehouse: clean(row.warehouse),
       category: clean(row.category),
       manufacturer: clean(row.manufacturer),
       model: clean(row.model),
@@ -455,7 +482,11 @@ export class InventoryService {
     };
   }
 
-  private async planPartsImport(rows: PartImportRow[], db: any = this.db) {
+  private async planPartsImport(
+    rows: PartImportRow[],
+    db: any = this.db,
+    defaultWarehouseId?: string,
+  ) {
     const normalized = rows.map((r) => this.normalizePartImportRow(r));
     const orFilters: any[] = [];
     for (const r of normalized) {
@@ -473,7 +504,7 @@ export class InventoryService {
           name: { equals: r.name, mode: 'insensitive' },
         });
     }
-    const [existingParts, categoryDicts] = await Promise.all([
+    const [existingParts, categoryDicts, allWarehouses] = await Promise.all([
       orFilters.length
         ? db.sparePart.findMany({ where: { OR: orFilters } })
         : Promise.resolve([]),
@@ -482,7 +513,19 @@ export class InventoryService {
             where: { kind: 'category', active: true },
           })
         : Promise.resolve([]),
+      db.warehouse ? db.warehouse.findMany() : Promise.resolve([]),
     ]);
+    const warehouseById = new Map<string, any>();
+    const warehouseByCode = new Map<string, any>();
+    const warehouseByName = new Map<string, any>();
+    for (const w of allWarehouses) {
+      warehouseById.set(w.id, w);
+      if (w.code) warehouseByCode.set(String(w.code).trim().toUpperCase(), w);
+      if (w.name) warehouseByName.set(String(w.name).trim().toLowerCase(), w);
+    }
+    const batchWarehouse = defaultWarehouseId?.trim()
+      ? warehouseById.get(defaultWarehouseId.trim())
+      : undefined;
     const categoryTracking = new Map<string, SparePartTrackingMode>();
     for (const item of categoryDicts) {
       if (item.defaultTrackingMode) {
@@ -589,6 +632,27 @@ export class InventoryService {
         resolvedTrackingMode = 'BULK';
       }
 
+      let resolvedWarehouse: any;
+      if (r.warehouse) {
+        resolvedWarehouse =
+          warehouseByCode.get(r.warehouse.toUpperCase()) ||
+          warehouseByName.get(r.warehouse.toLowerCase()) ||
+          warehouseById.get(r.warehouse);
+        if (!resolvedWarehouse || !resolvedWarehouse.active) {
+          errors.push(`所属仓库“${r.warehouse}”不存在或已停用`);
+        }
+      } else if (batchWarehouse) {
+        if (!batchWarehouse.active) {
+          errors.push('所选所属仓库已停用');
+        } else {
+          resolvedWarehouse = batchWarehouse;
+        }
+      } else if (existing?.warehouseId) {
+        resolvedWarehouse = warehouseById.get(existing.warehouseId);
+      } else {
+        errors.push('请先选择所属仓库，或在表格中填写有效的所属仓库');
+      }
+
       if (!existing && !r.sku) {
         warnings.push('留空备件编码，导入时自动生成 SP 编号');
       }
@@ -600,6 +664,7 @@ export class InventoryService {
         index,
         existing,
         row: r,
+        resolvedWarehouse,
         resolvedTrackingMode,
         warnings,
         errors,
@@ -662,6 +727,8 @@ export class InventoryService {
         index: item.index,
         name: item.row.name,
         sku: item.existing?.sku || item.row.sku || null,
+        warehouseId: item.resolvedWarehouse?.id ?? item.existing?.warehouseId ?? null,
+        warehouseName: item.resolvedWarehouse?.name ?? null,
         bomPartNumber:
           item.row.bomPartNumber ?? item.existing?.bomPartNumber ?? null,
         partNumber: item.row.partNumber ?? item.existing?.partNumber ?? null,
@@ -690,7 +757,7 @@ export class InventoryService {
   }
 
   previewPartsImport(input: PartImportInput) {
-    return this.planPartsImport(input.rows);
+    return this.planPartsImport(input.rows, this.db, input.warehouseId);
   }
 
   async commitPartsImport(user: AuthUser, input: PartImportInput) {
@@ -702,6 +769,7 @@ export class InventoryService {
       .update(
         JSON.stringify({
           actorId: user.id,
+          warehouseId: input.warehouseId?.trim() || null,
           rows: input.rows.map((r) => this.normalizePartImportRow(r)),
           fingerprint: input.fingerprint,
         }),
@@ -725,7 +793,11 @@ export class InventoryService {
         });
         if (previous) return replay(previous);
 
-        const plan = await this.planPartsImport(input.rows, tx);
+        const plan = await this.planPartsImport(
+          input.rows,
+          tx,
+          input.warehouseId,
+        );
         if (plan.fingerprint !== input.fingerprint) {
           throw new ConflictException('数据在预览后发生变化，请重新预览');
         }
@@ -765,6 +837,7 @@ export class InventoryService {
           const data = {
             sku,
             name: r.name,
+            warehouseId: item.warehouseId ?? before?.warehouseId ?? null,
             category: r.category ?? before?.category ?? null,
             manufacturer: r.manufacturer ?? before?.manufacturer ?? null,
             model: r.model ?? before?.model ?? null,

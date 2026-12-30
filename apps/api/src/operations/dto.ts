@@ -117,6 +117,7 @@ export class PartInput {
   @Matches(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
   sku?: string;
   @IsString() @Length(1, 160) name!: string;
+  @IsOptional() @IsString() @MaxLength(64) warehouseId?: string;
   @IsOptional() @IsString() @MaxLength(100) category?: string;
   @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
   @IsOptional() @IsString() @MaxLength(120) model?: string;
@@ -132,6 +133,7 @@ export class PartInput {
 export class PartImportRow {
   @IsOptional() @IsString() @MaxLength(64) sku?: string;
   @IsOptional() @IsString() @MaxLength(160) name?: string;
+  @IsOptional() @IsString() @MaxLength(160) warehouse?: string;
   @IsOptional() @IsString() @MaxLength(100) category?: string;
   @IsOptional() @IsString() @MaxLength(100) manufacturer?: string;
   @IsOptional() @IsString() @MaxLength(120) model?: string;
@@ -151,6 +153,7 @@ export class PartImportInput {
   @ValidateNested({ each: true })
   @Type(() => PartImportRow)
   rows!: PartImportRow[];
+  @IsOptional() @IsString() @MaxLength(64) warehouseId?: string;
   @IsOptional() @IsString() @Matches(/^[a-f0-9]{64}$/) fingerprint?: string;
   @IsOptional()
   @IsString()

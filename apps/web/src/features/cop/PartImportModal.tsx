@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../lib/api';
-import { Options } from './api';
+import { Options, Warehouse } from './api';
 import { requestId } from './ids';
 import {
   PartImportRow,
@@ -22,6 +22,8 @@ type Preview = {
     index: number;
     name: string;
     sku: string | null;
+    warehouseId: string | null;
+    warehouseName: string | null;
     bomPartNumber: string | null;
     partNumber: string | null;
     category: string | null;
@@ -47,19 +49,34 @@ type CommitResult = {
 
 export default function PartImportModal({
   dictionaries,
+  warehouses = [],
   onClose,
 }: {
   dictionaries?: Options['dictionaries'];
+  warehouses?: Warehouse[];
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((w) => w.active),
+    [warehouses],
+  );
+  const [warehouseId, setWarehouseId] = useState(
+    activeWarehouses.length === 1 ? activeWarehouses[0].id : '',
+  );
   const [sheets, setSheets] = useState<PartImportSheet[]>([]),
     [sheetIndex, setSheetIndex] = useState(0),
     [rows, setRows] = useState<PartImportRow[]>([]),
     [preview, setPreview] = useState<Preview | null>(null),
     [key, setKey] = useState(requestId());
+
+  useEffect(() => {
+    if (!warehouseId && activeWarehouses.length === 1) {
+      setWarehouseId(activeWarehouses[0].id);
+    }
+  }, [activeWarehouses, warehouseId]);
 
   const file = useMutation({
     mutationFn: async (f: File) => {
@@ -93,6 +110,7 @@ export default function PartImportModal({
     mutationFn: async () => {
       const response = await api.post<Preview>('/spare-parts/import/preview', {
         rows,
+        warehouseId: warehouseId || undefined,
       });
       setPreview(response.data);
     },
@@ -102,7 +120,12 @@ export default function PartImportModal({
     mutationFn: async () => {
       const response = await api.post<CommitResult>(
         '/spare-parts/import/commit',
-        { rows, fingerprint: preview?.fingerprint, idempotencyKey: key },
+        {
+          rows,
+          warehouseId: warehouseId || undefined,
+          fingerprint: preview?.fingerprint,
+          idempotencyKey: key,
+        },
       );
       await qc.invalidateQueries({ queryKey: ['cop'] });
       return response.data;
@@ -161,14 +184,40 @@ export default function PartImportModal({
         </div>
 
         <div className="mt-4 rounded-lg border border-gray-200 p-4 dark:border-gray-800">
+          {activeWarehouses.length === 0 && (
+            <p className="mb-3 rounded-md bg-amber-50 p-2.5 text-sm text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+              {t('cop.noActiveWarehouse')}
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-4">
+            <label className="min-w-44 text-sm">
+              {t('cop.warehouseId')} *
+              <select
+                className={input + ' mt-1'}
+                value={warehouseId}
+                disabled={busy || activeWarehouses.length === 0}
+                onChange={(e) => {
+                  setWarehouseId(e.target.value);
+                  setPreview(null);
+                  commit.reset();
+                  setKey(requestId());
+                }}
+              >
+                <option value="">{t('cop.chooseOne')}</option>
+                {activeWarehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} ({w.code})
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="text-sm">
               {t('cop.chooseFile')}
               <input
                 type="file"
                 className="mt-2 block max-w-full"
                 accept=".xlsx,.csv"
-                disabled={busy}
+                disabled={busy || activeWarehouses.length === 0}
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) file.mutate(f);
@@ -196,7 +245,7 @@ export default function PartImportModal({
             <button
               type="button"
               className={button}
-              disabled={!rows.length || busy}
+              disabled={!rows.length || !warehouseId || busy}
               onClick={() => {
                 commit.reset();
                 inspect.mutate();
@@ -261,6 +310,7 @@ export default function PartImportModal({
                   <tr>
                     <th className="pb-3 pr-4">{t('cop.actions')}</th>
                     <th className="pb-3 pr-4">{t('cop.name')}</th>
+                    <th className="pb-3 pr-4">{t('cop.warehouseId')}</th>
                     <th className="pb-3 pr-4">{t('cop.sku')}</th>
                     <th className="pb-3 pr-4">{t('cop.bomPartNumber')}</th>
                     <th className="pb-3 pr-4">{t('cop.partNumber')}</th>
@@ -284,6 +334,9 @@ export default function PartImportModal({
                         </span>
                       </td>
                       <td className="py-2.5 pr-4">{item.name || '—'}</td>
+                      <td className="pr-4 text-xs">
+                        {item.warehouseName || '—'}
+                      </td>
                       <td className="pr-4 font-mono text-xs">
                         {item.sku || (
                           <span className="text-gray-400">
