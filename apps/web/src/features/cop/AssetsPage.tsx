@@ -14,18 +14,19 @@ import {
   useCopQuery,
 } from './api';
 import {
+  ActiveFilterBar,
   Activity,
-  ComboboxInput,
+  ColumnFilterHeader,
   Files,
   Field,
   Failure,
+  InlineSearchInput,
   PageHeading,
   Pager,
   ResourceForm,
   Status,
   button,
   dangerText,
-  input,
   panel,
   secondary,
 } from './ui';
@@ -160,210 +161,256 @@ export default function AssetsPage() {
     setPage(1);
   };
 
-  const hasFilters = !!(
-    search ||
-    status ||
-    datacenterId ||
-    category ||
-    manufacturer ||
-    model ||
-    registered
-  );
+  const activeTags: { key: string; label: string; clear: () => void }[] = [];
+  if (search)
+    activeTags.push({
+      key: 'search',
+      label: `${t('cop.search')}: ${search}`,
+      clear: () => {
+        setDraft('');
+        setSearch('');
+        setPage(1);
+      },
+    });
+  if (registered)
+    activeTags.push({
+      key: 'registered',
+      label: `${t('cop.code')}: ${t(registered === 'yes' ? 'cop.registeredYes' : 'cop.registeredNo')}`,
+      clear: () => {
+        setRegistered('');
+        setPage(1);
+      },
+    });
+  if (category)
+    activeTags.push({
+      key: 'category',
+      label: `${t('cop.category')}: ${category}`,
+      clear: () => {
+        setCategory('');
+        setPage(1);
+      },
+    });
+  if (manufacturer)
+    activeTags.push({
+      key: 'manufacturer',
+      label: `${t('cop.manufacturer')}: ${manufacturer}`,
+      clear: () => {
+        setManufacturer('');
+        setPage(1);
+      },
+    });
+  if (model)
+    activeTags.push({
+      key: 'model',
+      label: `${t('cop.model')}: ${model}`,
+      clear: () => {
+        setModel('');
+        setPage(1);
+      },
+    });
+  if (datacenterId)
+    activeTags.push({
+      key: 'site',
+      label: `${t('cop.datacenterId')}: ${options.data?.datacenters.find((d) => d.id === datacenterId)?.name || datacenterId}`,
+      clear: () => {
+        setDatacenterId('');
+        setPage(1);
+      },
+    });
+  if (status)
+    activeTags.push({
+      key: 'status',
+      label: `${t('cop.status')}: ${t('cop.' + status)}`,
+      clear: () => {
+        setStatus('');
+        setPage(1);
+      },
+    });
 
   return (
     <>
-      <PageHeading title={t('cop.assets')} hint={t('cop.assetsHint')}>
-        {has('asset:manage') && (
-          <Link className={secondary} to="/assets/import">
-            {t('cop.importAssets')}
-          </Link>
-        )}
-        <button
-          className={secondary}
-          disabled={exporting.isPending}
-          onClick={() => exporting.mutate()}
-        >
-          {t('cop.export')}
-        </button>
-        {has('asset:manage') && (
-          <button className={button} onClick={() => setCreating(true)}>
-            {t('cop.newAsset')}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-2xl font-semibold">{t('cop.assets')}</h1>
+          {query.data && (
+            <span className="text-sm text-gray-400">{query.data.total}</span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <InlineSearchInput
+            value={draft}
+            placeholder={t('cop.assetsSearchPlaceholder')}
+            ariaLabel={t('cop.search')}
+            clearLabel={t('cop.resetFilters')}
+            onChange={(val) => {
+              setDraft(val);
+              if (!val.trim() && search) {
+                setSearch('');
+                setPage(1);
+              }
+            }}
+            onSubmit={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            onClear={() => {
+              setDraft('');
+              setSearch('');
+              setPage(1);
+            }}
+          />
+          {has('asset:manage') && (
+            <Link className={secondary} to="/assets/import">
+              {t('cop.importAssets')}
+            </Link>
+          )}
+          <button
+            className={secondary}
+            disabled={exporting.isPending}
+            onClick={() => exporting.mutate()}
+          >
+            {t('cop.export')}
           </button>
-        )}
-      </PageHeading>
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSearch(draft);
-          setPage(1);
-        }}
-      >
-        <input
-          className={input + ' max-w-xs'}
-          aria-label={t('cop.search')}
-          placeholder={t('cop.search')}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.datacenterId')}
-          value={datacenterId}
-          onChange={(e) => {
-            setDatacenterId(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.datacenterId')}
-          </option>
-          {options.data?.datacenters.map((dc) => (
-            <option key={dc.id} value={dc.id}>
-              {dc.name}
-            </option>
-          ))}
-        </select>
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.category')}
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.category')}
-          </option>
-          {options.data?.dictionaries?.categories.map((c) => (
-            <option key={c.id} value={c.value}>
-              {c.label || c.value}
-            </option>
-          ))}
-        </select>
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.manufacturer')}
-          value={manufacturer}
-          onChange={(e) => {
-            setManufacturer(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.manufacturer')}
-          </option>
-          {options.data?.dictionaries?.manufacturers.map((m) => (
-            <option key={m.id} value={m.value}>
-              {m.label || m.value}
-            </option>
-          ))}
-        </select>
-        <ComboboxInput
-          className="w-40"
-          ariaLabel={t('cop.model')}
-          placeholder={t('cop.model')}
-          value={model}
-          options={dictionaryOptions(options.data?.dictionaries?.models)}
-          onChange={(v) => {
-            setModel(v);
-            setPage(1);
-          }}
-        />
-        <select
-          className={input + ' max-w-40'}
-          aria-label={t('cop.status')}
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.status')}
-          </option>
-          {states.map((s) => (
-            <option key={s} value={s}>
-              {t('cop.' + s)}
-            </option>
-          ))}
-        </select>
-        <select
-          className={input + ' max-w-36'}
-          aria-label={t('cop.code')}
-          value={registered}
-          onChange={(e) => {
-            setRegistered(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">
-            {t('cop.all')} · {t('cop.code')}
-          </option>
-          <option value="yes">{t('cop.registeredYes')}</option>
-          <option value="no">{t('cop.registeredNo')}</option>
-        </select>
-        <button className={secondary}>{t('cop.search')}</button>
-        {hasFilters && (
-          <button type="button" className={secondary} onClick={resetFilters}>
-            {t('cop.resetFilters')}
-          </button>
-        )}
-      </form>
+          {has('asset:manage') && (
+            <button className={button} onClick={() => setCreating(true)}>
+              {t('cop.newAsset')}
+            </button>
+          )}
+        </div>
+      </div>
+      <ActiveFilterBar
+        tags={activeTags}
+        resetLabel={t('cop.resetFilters')}
+        onReset={resetFilters}
+      />
       {query.isError && <Failure error={query.error} retry={query.refetch} />}{' '}
       {exporting.isError && <Failure error={exporting.error} />}
       {deleteMut.isError && <Failure error={deleteMut.error} />}
       <div className={panel + ' overflow-x-auto'}>
         <table className="w-full text-left text-sm">
-          <thead className="border-b text-gray-500">
+          <thead className="border-b text-xs text-gray-500">
             <tr>
-              {[
-                'code',
-                'name',
-                'category',
-                'model',
-                'serialNumber',
-                'datacenterId',
-                'custodianId',
-                'status',
-              ].map((s) => (
-                <th className="pb-3 pr-4" key={s}>
-                  {t('cop.' + s)}
-                </th>
-              ))}
+              <ColumnFilterHeader
+                label={t('cop.code')}
+                value={registered}
+                options={[
+                  { value: 'yes', label: t('cop.registeredYes') },
+                  { value: 'no', label: t('cop.registeredNo') },
+                ]}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setRegistered(v);
+                  setPage(1);
+                }}
+              />
+              <th className="whitespace-nowrap pb-2.5 pr-4">{t('cop.name')}</th>
+              <ColumnFilterHeader
+                label={t('cop.category')}
+                value={category}
+                options={dictionaryOptions(options.data?.dictionaries?.categories)}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setCategory(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
+                label={t('cop.manufacturer')}
+                value={manufacturer}
+                options={dictionaryOptions(options.data?.dictionaries?.manufacturers)}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setManufacturer(v);
+                  setPage(1);
+                }}
+              />
+              <ColumnFilterHeader
+                label={t('cop.model')}
+                value={model}
+                options={dictionaryOptions(options.data?.dictionaries?.models)}
+                allowText
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setModel(v);
+                  setPage(1);
+                }}
+              />
+              <th className="whitespace-nowrap pb-2.5 pr-4">
+                {t('cop.serialNumber')}
+              </th>
+              <ColumnFilterHeader
+                label={t('cop.datacenterId')}
+                value={datacenterId}
+                options={(options.data?.datacenters ?? []).map((dc) => ({
+                  value: dc.id,
+                  label: dc.name,
+                }))}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setDatacenterId(v);
+                  setPage(1);
+                }}
+              />
+              <th className="whitespace-nowrap pb-2.5 pr-4">
+                {t('cop.custodianId')}
+              </th>
+              <ColumnFilterHeader
+                label={t('cop.status')}
+                value={status}
+                options={states.map((s) => ({ value: s, label: t('cop.' + s) }))}
+                allLabel={t('cop.all')}
+                filterPlaceholder={t('cop.filterPlaceholder')}
+                onChange={(v) => {
+                  setStatus(v);
+                  setPage(1);
+                }}
+              />
               {has('asset:manage') && (
-                <th className="pb-3 text-right">{t('cop.actions')}</th>
+                <th className="whitespace-nowrap pb-2.5 text-right">
+                  {t('cop.actions')}
+                </th>
               )}
             </tr>
           </thead>
           <tbody>
             {query.data?.items.map((a) => (
               <tr
-                className="border-b border-gray-100 dark:border-gray-800"
+                className="border-b border-gray-100 hover:bg-gray-50/60 dark:border-gray-800 dark:hover:bg-gray-800/40"
                 key={a.id}
               >
-                <td className="py-3 pr-4">
+                <td className="whitespace-nowrap py-2.5 pr-4">
                   <Link
-                    className="font-medium text-brand-700 dark:text-brand-300"
+                    className="font-mono text-xs font-medium text-brand-700 underline dark:text-brand-300"
                     to={'/assets/' + a.id}
                   >
                     {a.code || t('cop.awaitingNumber')}
                   </Link>
                 </td>
-                <td className="pr-4">{a.name}</td>
-                <td className="pr-4 text-xs text-gray-500">
+                <td className="py-2.5 pr-4 font-medium">{a.name}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
                   {a.category || '—'}
                 </td>
-                <td className="pr-4 text-xs">
-                  {[a.manufacturer, a.model].filter(Boolean).join(' / ') || '—'}
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs text-gray-600 dark:text-gray-300">
+                  {a.manufacturer || '—'}
                 </td>
-                <td className="pr-4 font-mono text-xs">
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                  {a.model || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs">
                   {a.serialNumber || '—'}
                 </td>
-                <td className="pr-4">{a.datacenter?.name || '—'}</td>
-                <td className="pr-4">{a.custodian?.name || '—'}</td>
-                <td className="pr-4">
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                  {a.datacenter?.name || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                  {a.custodian?.name || '—'}
+                </td>
+                <td className="whitespace-nowrap py-2.5 pr-4">
                   <Status value={a.status} />
                 </td>
                 {has('asset:manage') && (

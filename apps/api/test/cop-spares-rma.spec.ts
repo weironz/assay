@@ -488,4 +488,93 @@ describe('COP 资产与备件删改、自动发号、SN 追踪与 RMA 闭环', (
     assert.match(preview.items[0].errors.join(' '), /所属仓库/);
     assert.match(preview.items[1].errors.join(' '), /BOM 物料号重复/);
   });
+
+  it('InventoryService.removeWarehouse 仅允许删除无归属备件、库存、SN 和流水的空仓库', async () => {
+    let deleted = false;
+    const tx: any = {
+      warehouse: {
+        findUnique: async () => ({ id: 'wh-empty', code: 'BRANCH', name: '分公司仓' }),
+        delete: async () => {
+          deleted = true;
+          return {};
+        },
+      },
+      sparePart: { count: async () => 0 },
+      stockBalance: { count: async () => 0, deleteMany: async () => ({ count: 0 }) },
+      stockMovement: { count: async () => 0 },
+      sparePartUnit: { count: async () => 0 },
+      businessActivity: { create: async () => ({}) },
+    };
+    const svc = new InventoryService(makeTxDb(tx) as any, {} as any);
+    assert.deepEqual(await svc.removeWarehouse(adminUser, 'wh-empty'), { ok: true });
+    assert.equal(deleted, true);
+
+    tx.sparePart.count = async () => 2;
+    await assert.rejects(svc.removeWarehouse(adminUser, 'wh-empty'), /无法删除/);
+  });
+
+  it('InventoryService.registerFaultyUnit 直接登记 IDC 拆下故障件进入 FAULTY/RMA 队列且不增加正常库存', async () => {
+    let createdUnit: any = null;
+    const tx: any = {
+      sparePart: {
+        findUnique: async () => ({
+          id: 'sp-gpu',
+          sku: 'SP-000002',
+          warehouseId: 'wh-greenstor',
+          manufacturer: 'NVIDIA',
+        }),
+      },
+      warehouse: {
+        findUnique: async () => ({ id: 'wh-greenstor', code: 'GREENSTOR', name: 'greenstor' }),
+      },
+      datacenter: {
+        findUnique: async () => ({ id: 'dc-1', name: 'ais-c1' }),
+      },
+      sparePartUnit: {
+        findUnique: async () => null,
+        create: async ({ data }: any) => {
+          createdUnit = {
+            id: 'u-faulty-1',
+            ...data,
+            sparePart: { id: 'sp-gpu', sku: 'SP-000002', name: 'B200 HGX' },
+            warehouse: { id: 'wh-greenstor', code: 'GREENSTOR', name: 'greenstor' },
+            datacenter: { id: 'dc-1', name: 'ais-c1' },
+            asset: null,
+            ticket: null,
+          };
+          return createdUnit;
+        },
+      },
+      businessActivity: { create: async () => ({}) },
+    };
+    const svc = new InventoryService(makeTxDb(tx) as any, {} as any);
+    const saved = await svc.registerFaultyUnit(adminUser, {
+      sparePartId: 'sp-gpu',
+      serialNumber: 'SN-IDC-BAD-001',
+      datacenterId: 'dc-1',
+      slotLocation: 'GPU-4',
+      status: 'RMA_OUT',
+      rmaNumber: 'RMA-NV-001',
+      notes: '整机原配 GPU 故障拆下直发原厂 RMA',
+    });
+    assert.equal(saved.status, 'RMA_OUT');
+    assert.equal(saved.rmaNumber, 'RMA-NV-001');
+    assert.equal(saved.rmaVendor, 'NVIDIA');
+    assert.equal(saved.warehouseId, 'wh-greenstor');
+
+    // 正常在库 SN 不允许通过此接口直接登记为故障件
+    tx.sparePartUnit.findUnique = async () => ({
+      id: 'u-in-stock',
+      sparePartId: 'sp-gpu',
+      serialNumber: 'SN-GOOD-1',
+      status: 'IN_STOCK',
+    });
+    await assert.rejects(
+      svc.registerFaultyUnit(adminUser, {
+        sparePartId: 'sp-gpu',
+        serialNumber: 'SN-GOOD-1',
+      }),
+      /正常可用库存中/,
+    );
+  });
 });

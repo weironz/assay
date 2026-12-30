@@ -1,5 +1,4 @@
-import { requestId } from './ids';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -19,18 +18,21 @@ import {
   useCopCatalogue,
   useCopQuery,
 } from './api';
+import { requestId } from './ids';
+import FaultyUnitModal from './FaultyUnitModal';
 import StockOperationModal from './StockOperationModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
 import {
+  ActiveFilterBar,
+  ColumnFilterHeader,
   Failure,
   Field,
-  PageHeading,
+  InlineSearchInput,
   Pager,
   ResourceForm,
   Status,
   button,
   dangerText,
-  input,
   panel,
   secondary,
 } from './ui';
@@ -41,6 +43,7 @@ export default function InventoryPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = inventoryView(params);
+  const isWarehousesView = tab === 'warehouses' || tab === 'balances';
   const rawPage = Number(params.get('page') || 1);
   const page =
     Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 1000000
@@ -65,6 +68,17 @@ export default function InventoryPage() {
       return next;
     });
   };
+  const resetFilters = () => {
+    setSearchDraft('');
+    updateFilters({
+      search: '',
+      warehouseId: '',
+      sparePartId: '',
+      datacenterId: '',
+      status: '',
+      type: '',
+    });
+  };
   const setPage = (value: number) =>
     setParams((current) => {
       const next = new URLSearchParams(current);
@@ -74,6 +88,7 @@ export default function InventoryPage() {
     });
 
   const [operationOpen, setOperationOpen] = useState(false),
+    [faultyOpen, setFaultyOpen] = useState(false),
     [editingWarehouse, setEditingWarehouse] = useState<
       Warehouse | null | undefined
     >(undefined),
@@ -116,7 +131,6 @@ export default function InventoryPage() {
     search: search || undefined,
   };
 
-  const isWarehousesView = tab === 'warehouses' || tab === 'balances';
   const operations = useCopQuery<Page<StockOperation>>(
     '/inventory/operations',
     opFilter,
@@ -138,6 +152,14 @@ export default function InventoryPage() {
       exportCSV('/inventory/export', opFilter, 'greenstor-stock-ledger.csv'),
   });
 
+  const deleteWarehouseMut = useMutation({
+    mutationFn: (id: string) => api.delete('/warehouses/' + id),
+    onSuccess: async (_data, deletedId) => {
+      if (warehouseId === deletedId) updateFilters({ warehouseId: '' });
+      await qc.invalidateQueries({ queryKey: ['cop'] });
+    },
+  });
+
   const warehouseFields: Field[] = [
     { key: 'code', label: 'warehouseCode', required: true },
     { key: 'name', required: true },
@@ -152,224 +174,316 @@ export default function InventoryPage() {
     { key: 'active', type: 'checkbox' },
   ];
 
+  const warehouseOptions = useMemo(
+    () =>
+      (warehouses.data ?? []).map((w) => ({
+        value: w.id,
+        label: `${w.name} (${w.code})`,
+      })),
+    [warehouses.data],
+  );
+  const partOptions = useMemo(
+    () =>
+      (parts.data ?? []).map((p) => ({
+        value: p.id,
+        label: `${p.sku} · ${p.name}`,
+      })),
+    [parts.data],
+  );
+  const siteOptions = useMemo(
+    () =>
+      (options.data?.datacenters ?? []).map((dc) => ({
+        value: dc.id,
+        label: dc.name,
+      })),
+    [options.data?.datacenters],
+  );
+  const opTypeOptions = useMemo(
+    () =>
+      ['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST', 'REVERSAL'].map(
+        (v) => ({ value: v, label: t('cop.' + v) }),
+      ),
+    [t],
+  );
+  const unitStatusOptions = useMemo(
+    () =>
+      ['IN_STOCK', 'INSTALLED', 'FAULTY', 'RMA_OUT', 'SCRAPPED'].map((st) => ({
+        value: st,
+        label: t('cop.' + st),
+      })),
+    [t],
+  );
+
+  const activeTags: { key: string; label: string; clear: () => void }[] = [];
+  if (search)
+    activeTags.push({
+      key: 'search',
+      label: `${t('cop.search')}: ${search}`,
+      clear: () => {
+        setSearchDraft('');
+        updateFilters({ search: '' });
+      },
+    });
+  if (warehouseId)
+    activeTags.push({
+      key: 'warehouse',
+      label: `${t('cop.warehouse')}: ${warehouses.data?.find((w) => w.id === warehouseId)?.name || warehouseId}`,
+      clear: () => updateFilters({ warehouseId: '' }),
+    });
+  if (sparePartId)
+    activeTags.push({
+      key: 'part',
+      label: `${t('cop.parts')}: ${parts.data?.find((p) => p.id === sparePartId)?.name || sparePartId}`,
+      clear: () => updateFilters({ sparePartId: '' }),
+    });
+  if (datacenterId && (tab === 'operations' || tab === 'units'))
+    activeTags.push({
+      key: 'site',
+      label: `${t('cop.targetSite')}: ${options.data?.datacenters.find((d) => d.id === datacenterId)?.name || datacenterId}`,
+      clear: () => updateFilters({ datacenterId: '' }),
+    });
+  if (opType && tab === 'operations')
+    activeTags.push({
+      key: 'type',
+      label: `${t('cop.operationType')}: ${t('cop.' + opType)}`,
+      clear: () => updateFilters({ type: '' }),
+    });
+  if (unitStatus && tab === 'units')
+    activeTags.push({
+      key: 'status',
+      label: `${t('cop.status')}: ${t('cop.' + unitStatus)}`,
+      clear: () => updateFilters({ status: '' }),
+    });
+
   const stock = operations.data;
+  const currentTotal =
+    tab === 'operations'
+      ? stock?.total
+      : tab === 'units'
+        ? units.data?.total
+        : balances.data?.total;
+  const searchPlaceholder =
+    tab === 'operations'
+      ? t('cop.ledgerSearchPlaceholder')
+      : tab === 'units'
+        ? t('cop.unitsSearchPlaceholder')
+        : t('cop.warehousesSearchPlaceholder');
+
   return (
     <>
-      <PageHeading
-        title={t('cop.' + (isWarehousesView ? 'warehouses' : tab))}
-        hint={isWarehousesView ? undefined : t('cop.inventoryHint')}
-      >
-        {tab === 'operations' && (
-          <button
-            className={secondary}
-            disabled={exporting.isPending}
-            onClick={() => exporting.mutate()}
-          >
-            {t('cop.export')}
-          </button>
-        )}
-        {has('inventory:manage') && isWarehousesView && (
-          <button
-            className={secondary}
-            onClick={() => setEditingWarehouse(null)}
-          >
-            {t('cop.newWarehouse')}
-          </button>
-        )}
-        {has('inventory:manage') && (
-          <button className={button} onClick={() => setOperationOpen(true)}>
-            {t('cop.newOperation')}
-          </button>
-        )}
-      </PageHeading>
-      {!isWarehousesView && (
-        <form
-          className="mb-4 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            updateFilters({ search: searchDraft.trim() });
-          }}
-        >
-          <input
-            className={input + ' max-w-52'}
-            aria-label={t('cop.search')}
-            placeholder={t('cop.search')}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-2xl font-semibold">
+            {t('cop.' + (isWarehousesView ? 'warehouses' : tab))}
+          </h1>
+          {currentTotal !== undefined && (
+            <span className="text-sm text-gray-400">{currentTotal}</span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <InlineSearchInput
             value={searchDraft}
-            onChange={(e) => setSearchDraft(e.target.value)}
+            placeholder={searchPlaceholder}
+            ariaLabel={t('cop.search')}
+            clearLabel={t('cop.resetFilters')}
+            onChange={(val) => {
+              setSearchDraft(val);
+              if (!val.trim() && search) updateFilters({ search: '' });
+            }}
+            onSubmit={(val) => updateFilters({ search: val })}
+            onClear={() => {
+              setSearchDraft('');
+              updateFilters({ search: '' });
+            }}
           />
-          <select
-            className={input + ' max-w-48'}
-            aria-label={t('cop.warehouse')}
-            value={warehouseId}
-            onChange={(e) => updateFilters({ warehouseId: e.target.value })}
-          >
-            <option value="">
-              {t('cop.all')} · {t('cop.warehouse')}
-            </option>
-            {warehouses.data?.map((w) => (
-              <option value={w.id} key={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className={input + ' max-w-56'}
-            aria-label={t('cop.parts')}
-            value={sparePartId}
-            onChange={(e) => updateFilters({ sparePartId: e.target.value })}
-          >
-            <option value="">
-              {t('cop.all')} · {t('cop.parts')}
-            </option>
-            {parts.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.sku} · {p.name}
-              </option>
-            ))}
-          </select>
-          {(tab === 'operations' || tab === 'units') && (
-            <select
-              className={input + ' max-w-40'}
-              aria-label={t('cop.targetSite')}
-              value={datacenterId}
-              onChange={(e) => updateFilters({ datacenterId: e.target.value })}
-            >
-              <option value="">
-                {t('cop.all')} · {t('cop.targetSite')}
-              </option>
-              {options.data?.datacenters.map((dc) => (
-                <option key={dc.id} value={dc.id}>
-                  {dc.name}
-                </option>
-              ))}
-            </select>
-          )}
           {tab === 'operations' && (
-            <select
-              className={input + ' max-w-36'}
-              aria-label={t('cop.operationType')}
-              value={opType}
-              onChange={(e) => updateFilters({ type: e.target.value })}
-            >
-              <option value="">
-                {t('cop.all')} · {t('cop.operationType')}
-              </option>
-              {['RECEIVE', 'ISSUE', 'RETURN', 'TRANSFER', 'ADJUST', 'REVERSAL'].map(
-                (v) => (
-                  <option key={v} value={v}>
-                    {t('cop.' + v)}
-                  </option>
-                ),
+            <>
+              <button
+                type="button"
+                className={secondary}
+                disabled={exporting.isPending}
+                onClick={() => exporting.mutate()}
+              >
+                {t('cop.export')}
+              </button>
+              {has('inventory:manage') && (
+                <button
+                  type="button"
+                  className={button}
+                  onClick={() => setOperationOpen(true)}
+                >
+                  {t('cop.newOperation')}
+                </button>
               )}
-            </select>
+            </>
           )}
-          {tab === 'units' && (
-            <select
-              className={input + ' max-w-40'}
-              aria-label={t('cop.status')}
-              value={unitStatus}
-              onChange={(e) => updateFilters({ status: e.target.value })}
+          {tab === 'units' && has('inventory:manage') && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => setFaultyOpen(true)}
             >
-              <option value="">
-                {t('cop.all')} · {t('cop.status')}
-              </option>
-              {['IN_STOCK', 'INSTALLED', 'FAULTY', 'RMA_OUT', 'SCRAPPED'].map(
-                (st) => (
-                  <option key={st} value={st}>
-                    {t('cop.' + st)}
-                  </option>
-                ),
-              )}
-            </select>
+              {t('cop.registerFaultyUnit')}
+            </button>
           )}
-          <button className={secondary}>{t('cop.search')}</button>
-        </form>
-      )}
+          {isWarehousesView && has('inventory:manage') && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => setEditingWarehouse(null)}
+            >
+              {t('cop.newWarehouse')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <ActiveFilterBar
+        tags={activeTags}
+        resetLabel={t('cop.resetFilters')}
+        onReset={resetFilters}
+      />
+
       {exporting.isError && <Failure error={exporting.error} />}
+      {deleteWarehouseMut.isError && (
+        <Failure error={deleteWarehouseMut.error} />
+      )}
       {warehouses.isError && (
         <Failure error={warehouses.error} retry={warehouses.refetch} />
       )}
+
       {tab === 'operations' && (
         <div className={panel + ' overflow-x-auto'}>
           {operations.isError && (
             <Failure error={operations.error} retry={operations.refetch} />
           )}
           <table className="w-full text-left text-sm">
-            <thead>
+            <thead className="border-b text-xs text-gray-500">
               <tr>
-                {[
-                  'time',
-                  'operationType',
-                  'parts',
-                  'warehouse',
-                  'targetSite',
-                  'delta',
-                  'before',
-                  'after',
-                  'actor',
-                  'reason',
-                ].map((k) => (
-                  <th className="pb-3 pr-4 text-gray-500" key={k}>
-                    {t('cop.' + k)}
-                  </th>
-                ))}
-                <th />
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.time')}
+                </th>
+                <ColumnFilterHeader
+                  label={t('cop.operationType')}
+                  value={opType}
+                  options={opTypeOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ type: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.parts')}
+                  value={sparePartId}
+                  options={partOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ sparePartId: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.warehouse')}
+                  value={warehouseId}
+                  options={warehouseOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ warehouseId: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.targetSite')}
+                  value={datacenterId}
+                  options={siteOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ datacenterId: v })}
+                />
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.delta')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.before')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.after')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.actor')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.reason')}
+                </th>
+                <th className="pb-2.5" />
               </tr>
             </thead>
             <tbody>
               {stock?.items.flatMap((op) =>
                 op.movements.map((m, index) => (
                   <tr
-                    className="border-t border-gray-100 align-top dark:border-gray-800"
+                    className="border-b border-gray-100 align-top hover:bg-gray-50/60 dark:border-gray-800 dark:hover:bg-gray-800/40"
                     key={m.id}
                   >
-                    <td className="whitespace-nowrap py-3 pr-4">
-                      {op.createdAt.slice(0, 10)}
-                      <span className="block text-xs text-gray-400">
+                    <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                      {op.createdAt.slice(0, 10)}{' '}
+                      <span className="text-gray-400">
                         {op.createdAt.slice(11, 16)}
                       </span>
                     </td>
-                    <td className="pr-4">
+                    <td className="whitespace-nowrap py-2.5 pr-4">
                       {t('cop.' + op.type)}
                       {op.reversedBy && (
-                        <span className="block text-xs text-gray-400">
-                          {t('cop.REVERSAL')} ✓
+                        <span className="ml-1 text-xs text-gray-400">
+                          ({t('cop.REVERSAL')} ✓)
                         </span>
                       )}
                     </td>
-                    <td className="pr-4">
+                    <td className="py-2.5 pr-4">
                       <Link
                         className="font-mono text-xs text-brand-700 underline dark:text-brand-300"
                         to={'/spare-parts/' + op.sparePart.id}
                       >
                         {op.sparePart.sku}
                       </Link>
-                      <span className="block text-xs text-gray-500">
+                      <span className="ml-2 text-xs text-gray-600 dark:text-gray-300">
                         {op.sparePart.name}
                       </span>
                     </td>
-                    <td className="pr-4">{m.warehouse.name}</td>
-                    <td className="pr-4 text-xs">
+                    <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                      {m.warehouse.name}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
                       {op.datacenter?.name || '—'}
                     </td>
-                    <td className="pr-4 tabular-nums">
+                    <td
+                      className={
+                        'whitespace-nowrap py-2.5 pr-4 tabular-nums font-medium ' +
+                        (m.delta > 0
+                          ? 'text-emerald-600'
+                          : m.delta < 0
+                            ? 'text-amber-600'
+                            : '')
+                      }
+                    >
                       {m.delta > 0 ? '+' : ''}
                       {m.delta}
                     </td>
-                    <td className="pr-4 tabular-nums">{m.before}</td>
-                    <td className="pr-4 tabular-nums">{m.after}</td>
-                    <td className="pr-4">{op.actorName}</td>
-                    <td className="min-w-44 pr-4">
+                    <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums text-xs text-gray-500">
+                      {m.before}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums text-xs">
+                      {m.after}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                      {op.actorName}
+                    </td>
+                    <td className="min-w-44 py-2.5 pr-4 text-xs">
                       <p>{op.reason}</p>
                       {op.returnedFaultySerial && (
-                        <p className="font-mono text-xs text-amber-600">
+                        <p className="font-mono text-amber-600">
                           {t('cop.returnedFaultySerial')}:{' '}
                           {op.returnedFaultySerial}
                         </p>
                       )}
                       {op.asset && has('asset:read') && (
                         <Link
-                          className="block text-xs text-brand-700 dark:text-brand-300"
+                          className="mr-2 text-brand-700 dark:text-brand-300"
                           to={'/assets/' + op.asset.id}
                         >
                           {op.asset.code || op.asset.name}
@@ -377,20 +491,21 @@ export default function InventoryPage() {
                       )}
                       {op.ticket && (
                         <Link
-                          className="block text-xs text-brand-700 dark:text-brand-300"
+                          className="text-brand-700 dark:text-brand-300"
                           to={'/tickets/' + op.ticket.id}
                         >
                           {op.ticket.ticketNo}
                         </Link>
                       )}
                     </td>
-                    <td>
+                    <td className="whitespace-nowrap py-2.5 text-right text-xs">
                       {index === 0 &&
                         has('inventory:manage') &&
                         !op.reversedBy &&
                         op.type !== 'REVERSAL' && (
                           <button
-                            className={secondary}
+                            type="button"
+                            className="text-gray-500 hover:text-gray-900 hover:underline dark:hover:text-gray-200"
                             onClick={() => setReverse(op)}
                           >
                             {t('cop.REVERSAL')}
@@ -405,173 +520,65 @@ export default function InventoryPage() {
           {stock?.total === 0 && (
             <p className="p-4 text-gray-400">{t('cop.empty')}</p>
           )}
-          {operations.isLoading && <p>{t('cop.loading')}</p>}
+          {operations.isLoading && <p className="p-4">{t('cop.loading')}</p>}
           <Pager page={page} total={stock?.total ?? 0} onChange={setPage} />
         </div>
       )}
-      {isWarehousesView && (
-        <div className="space-y-5">
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {warehouses.data?.map((w) => {
-              const selected = warehouseId === w.id;
-              return (
-                <section
-                  className={
-                    panel +
-                    ' cursor-pointer transition ' +
-                    (selected
-                      ? 'border-brand-500 ring-1 ring-brand-500'
-                      : 'hover:border-gray-300 dark:hover:border-gray-700')
-                  }
-                  key={w.id}
-                  onClick={() =>
-                    updateFilters({ warehouseId: selected ? '' : w.id })
-                  }
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="font-semibold">{w.name}</h2>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {w.code} · {t(w.active ? 'cop.active' : 'cop.inactive')}
-                      </p>
-                    </div>
-                    {has('inventory:manage') && (
-                      <button
-                        type="button"
-                        className={secondary}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingWarehouse(w);
-                        }}
-                      >
-                        {t('cop.edit')}
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-                    {w.location || '—'}
-                  </p>
-                </section>
-              );
-            })}
-          </div>
-          {warehouses.data?.length === 0 && (
-            <p className="text-gray-400">{t('cop.empty')}</p>
-          )}
-          <div className={panel}>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <h2 className="font-semibold">{t('cop.balances')}</h2>
-                {warehouseId && (
-                  <button
-                    type="button"
-                    className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs text-brand-700 hover:bg-brand-100 dark:bg-brand-950/60 dark:text-brand-300"
-                    onClick={() => updateFilters({ warehouseId: '' })}
-                  >
-                    {warehouses.data?.find((w) => w.id === warehouseId)?.name ||
-                      warehouseId}{' '}
-                    ×
-                  </button>
-                )}
-              </div>
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  updateFilters({ search: searchDraft.trim() });
-                }}
-              >
-                <input
-                  className={input + ' w-56'}
-                  aria-label={t('cop.search')}
-                  placeholder={t('cop.partSearchPlaceholder')}
-                  value={searchDraft}
-                  onChange={(e) => {
-                    setSearchDraft(e.target.value);
-                    if (!e.target.value.trim() && search) {
-                      updateFilters({ search: '' });
-                    }
-                  }}
-                />
-                <button className={secondary}>{t('cop.search')}</button>
-              </form>
-            </div>
-            {balances.isError && (
-              <Failure error={balances.error} retry={balances.refetch} />
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs text-gray-500">
-                  <tr>
-                    {['warehouse', 'sku', 'name', 'quantity', 'unit'].map(
-                      (k) => (
-                        <th className="pb-2.5 pr-4" key={k}>
-                          {t('cop.' + k)}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {balances.data?.items.map((b) => (
-                    <tr
-                      className="border-t border-gray-100 dark:border-gray-800"
-                      key={b.warehouseId + b.sparePartId}
-                    >
-                      <td className="py-2.5 pr-4">{b.warehouse.name}</td>
-                      <td className="pr-4 font-mono text-xs">
-                        <Link
-                          className="text-brand-700 underline dark:text-brand-300"
-                          to={'/spare-parts/' + b.sparePartId}
-                        >
-                          {b.sparePart.sku}
-                        </Link>
-                      </td>
-                      <td className="pr-4">{b.sparePart.name}</td>
-                      <td className="pr-4 tabular-nums font-medium">
-                        {b.quantity}
-                      </td>
-                      <td>{b.sparePart.unit}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {balances.data?.total === 0 && (
-              <p className="p-4 text-gray-400">{t('cop.empty')}</p>
-            )}
-            <Pager
-              page={page}
-              total={balances.data?.total ?? 0}
-              onChange={setPage}
-            />
-          </div>
-        </div>
-      )}
+
       {tab === 'units' && (
         <div className={panel + ' overflow-x-auto'}>
-          {units.isError && (
-            <Failure error={units.error} retry={units.refetch} />
-          )}
+          {units.isError && <Failure error={units.error} retry={units.refetch} />}
           <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b text-gray-500">
-                {[
-                  'serialNumber',
-                  'parts',
-                  'status',
-                  'warehouse',
-                  'targetSite',
-                  'targetDevice',
-                  'rmaNumber',
-                  'warrantyUntil',
-                ].map((k) => (
-                  <th className="pb-3 pr-4" key={k}>
-                    {t('cop.' + k)}
-                  </th>
-                ))}
+            <thead className="border-b text-xs text-gray-500">
+              <tr>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.serialNumber')}
+                </th>
+                <ColumnFilterHeader
+                  label={t('cop.parts')}
+                  value={sparePartId}
+                  options={partOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ sparePartId: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.status')}
+                  value={unitStatus}
+                  options={unitStatusOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ status: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.warehouse')}
+                  value={warehouseId}
+                  options={warehouseOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ warehouseId: v })}
+                />
+                <ColumnFilterHeader
+                  label={t('cop.targetSite')}
+                  value={datacenterId}
+                  options={siteOptions}
+                  allLabel={t('cop.all')}
+                  filterPlaceholder={t('cop.filterPlaceholder')}
+                  onChange={(v) => updateFilters({ datacenterId: v })}
+                />
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.targetDevice')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.rmaNumber')}
+                </th>
+                <th className="whitespace-nowrap pb-2.5 pr-4">
+                  {t('cop.warrantyUntil')}
+                </th>
                 {has('inventory:manage') && (
-                  <th className="pb-3 text-right">{t('cop.rmaAction')}</th>
+                  <th className="whitespace-nowrap pb-2.5 text-right">
+                    {t('cop.rmaAction')}
+                  </th>
                 )}
               </tr>
             </thead>
@@ -579,9 +586,9 @@ export default function InventoryPage() {
               {units.data?.items.map((u) => (
                 <tr
                   key={u.id}
-                  className="border-t border-gray-100 align-top dark:border-gray-800"
+                  className="border-b border-gray-100 hover:bg-gray-50/60 dark:border-gray-800 dark:hover:bg-gray-800/40"
                 >
-                  <td className="py-3 pr-4 font-mono text-xs font-medium">
+                  <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs font-medium">
                     <div>{u.serialNumber}</div>
                     {u.replacedBySerial && (
                       <span className="text-gray-400">
@@ -589,23 +596,27 @@ export default function InventoryPage() {
                       </span>
                     )}
                   </td>
-                  <td className="pr-4">
+                  <td className="py-2.5 pr-4">
                     <Link
-                      className="text-brand-700 underline dark:text-brand-300"
+                      className="font-mono text-xs text-brand-700 underline dark:text-brand-300"
                       to={'/spare-parts/' + u.sparePart.id}
                     >
                       {u.sparePart.sku}
                     </Link>
-                    <span className="block text-xs text-gray-500">
+                    <span className="ml-2 text-xs text-gray-600 dark:text-gray-300">
                       {u.sparePart.name}
                     </span>
                   </td>
-                  <td className="pr-4">
+                  <td className="whitespace-nowrap py-2.5 pr-4">
                     <Status value={u.status} />
                   </td>
-                  <td className="pr-4 text-xs">{u.warehouse?.name || '—'}</td>
-                  <td className="pr-4 text-xs">{u.datacenter?.name || '—'}</td>
-                  <td className="pr-4 text-xs">
+                  <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                    {u.warehouse?.name || '—'}
+                  </td>
+                  <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                    {u.datacenter?.name || '—'}
+                  </td>
+                  <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
                     {u.asset ? (
                       <Link
                         className="text-brand-700 underline dark:text-brand-300"
@@ -617,32 +628,32 @@ export default function InventoryPage() {
                       '—'
                     )}
                     {u.slotLocation && (
-                      <span className="block text-gray-400">
+                      <span className="ml-1.5 text-gray-400">
                         {u.slotLocation}
                       </span>
                     )}
                     {u.ticket && (
                       <Link
-                        className="block text-brand-700 dark:text-brand-300"
+                        className="ml-1.5 text-brand-700 dark:text-brand-300"
                         to={'/tickets/' + u.ticket.id}
                       >
                         {u.ticket.ticketNo}
                       </Link>
                     )}
                   </td>
-                  <td className="pr-4 font-mono text-xs">
+                  <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs">
                     {u.rmaNumber || '—'}
                     {u.rmaVendor && (
-                      <span className="block font-sans text-gray-400">
+                      <span className="ml-1.5 font-sans text-gray-400">
                         {u.rmaVendor}
                       </span>
                     )}
                   </td>
-                  <td className="pr-4 text-xs">
+                  <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
                     {u.warrantyUntil?.slice(0, 10) || '—'}
                   </td>
                   {has('inventory:manage') && (
-                    <td className="whitespace-nowrap text-right text-xs">
+                    <td className="whitespace-nowrap py-2.5 text-right text-xs">
                       {u.status === 'INSTALLED' && (
                         <button
                           type="button"
@@ -707,6 +718,151 @@ export default function InventoryPage() {
           />
         </div>
       )}
+
+      {isWarehousesView && (
+        <div className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {warehouses.data?.map((w) => {
+              const selected = warehouseId === w.id;
+              return (
+                <section
+                  className={
+                    panel +
+                    ' cursor-pointer p-4 transition ' +
+                    (selected
+                      ? 'border-brand-500 ring-1 ring-brand-500'
+                      : 'hover:border-gray-300 dark:hover:border-gray-700')
+                  }
+                  key={w.id}
+                  onClick={() =>
+                    updateFilters({ warehouseId: selected ? '' : w.id })
+                  }
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="font-semibold">{w.name}</h2>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {w.code} · {t(w.active ? 'cop.active' : 'cop.inactive')}
+                      </p>
+                    </div>
+                    {has('inventory:manage') && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          className="text-brand-700 hover:underline dark:text-brand-300"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingWarehouse(w);
+                          }}
+                        >
+                          {t('cop.edit')}
+                        </button>
+                        <button
+                          type="button"
+                          className={dangerText}
+                          disabled={deleteWarehouseMut.isPending}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (
+                              window.confirm(
+                                t('cop.confirmDeleteWarehouse', {
+                                  name: w.name,
+                                }),
+                              )
+                            ) {
+                              deleteWarehouseMut.mutate(w.id);
+                            }
+                          }}
+                        >
+                          {t('cop.delete')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="mt-2 text-xs text-gray-500">
+                    {w.location || '—'}
+                  </p>
+                </section>
+              );
+            })}
+          </div>
+          {warehouses.data?.length === 0 && (
+            <p className="text-gray-400">{t('cop.empty')}</p>
+          )}
+          <div className={panel + ' overflow-x-auto'}>
+            {balances.isError && (
+              <Failure error={balances.error} retry={balances.refetch} />
+            )}
+            <table className="w-full text-left text-sm">
+              <thead className="border-b text-xs text-gray-500">
+                <tr>
+                  <ColumnFilterHeader
+                    label={t('cop.warehouse')}
+                    value={warehouseId}
+                    options={warehouseOptions}
+                    allLabel={t('cop.all')}
+                    filterPlaceholder={t('cop.filterPlaceholder')}
+                    onChange={(v) => updateFilters({ warehouseId: v })}
+                  />
+                  <th className="whitespace-nowrap pb-2.5 pr-4">
+                    {t('cop.sku')}
+                  </th>
+                  <ColumnFilterHeader
+                    label={t('cop.name')}
+                    value={sparePartId}
+                    options={partOptions}
+                    allLabel={t('cop.all')}
+                    filterPlaceholder={t('cop.filterPlaceholder')}
+                    onChange={(v) => updateFilters({ sparePartId: v })}
+                  />
+                  <th className="whitespace-nowrap pb-2.5 pr-4">
+                    {t('cop.quantity')}
+                  </th>
+                  <th className="whitespace-nowrap pb-2.5">
+                    {t('cop.unit')}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {balances.data?.items.map((b) => (
+                  <tr
+                    className="border-b border-gray-100 hover:bg-gray-50/60 dark:border-gray-800 dark:hover:bg-gray-800/40"
+                    key={b.warehouseId + b.sparePartId}
+                  >
+                    <td className="whitespace-nowrap py-2.5 pr-4 text-xs">
+                      {b.warehouse.name}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs">
+                      <Link
+                        className="text-brand-700 underline dark:text-brand-300"
+                        to={'/spare-parts/' + b.sparePartId}
+                      >
+                        {b.sparePart.sku}
+                      </Link>
+                    </td>
+                    <td className="py-2.5 pr-4">{b.sparePart.name}</td>
+                    <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums font-medium">
+                      {b.quantity}
+                    </td>
+                    <td className="whitespace-nowrap py-2.5 text-xs text-gray-500">
+                      {b.sparePart.unit}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {balances.data?.total === 0 && (
+              <p className="p-4 text-gray-400">{t('cop.empty')}</p>
+            )}
+            <Pager
+              page={page}
+              total={balances.data?.total ?? 0}
+              onChange={setPage}
+            />
+          </div>
+        </div>
+      )}
+
       {editingWarehouse !== undefined && (
         <ResourceForm
           title={editingWarehouse ? t('cop.edit') : t('cop.newWarehouse')}
@@ -732,6 +888,16 @@ export default function InventoryPage() {
           datacenters={options.data?.datacenters ?? []}
           tickets={tickets.data ?? []}
           onClose={() => setOperationOpen(false)}
+        />
+      )}
+      {faultyOpen && (
+        <FaultyUnitModal
+          parts={parts.data ?? []}
+          warehouses={warehouses.data ?? []}
+          datacenters={options.data?.datacenters ?? []}
+          assets={assets.data ?? []}
+          tickets={tickets.data ?? []}
+          onClose={() => setFaultyOpen(false)}
         />
       )}
       {reverse && (

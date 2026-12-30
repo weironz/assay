@@ -21,6 +21,7 @@ import {
   PartImportRow,
   PartInput,
   PartQuery,
+  RegisterFaultyUnitInput,
   SparePartUnitQuery,
   SparePartUnitRmaInput,
   WarehouseInput,
@@ -957,6 +958,145 @@ export class InventoryService {
         );
         return after;
       });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+
+  async removeWarehouse(user: AuthUser, id: string) {
+    try {
+      return await serializable(this.db, async (tx) => {
+        const before = await tx.warehouse.findUnique({ where: { id } });
+        if (!before) throw new NotFoundException('仓库不存在');
+        const [partCount, balanceCount, moveCount, unitCount] =
+          await Promise.all([
+            tx.sparePart.count({ where: { warehouseId: id } }),
+            tx.stockBalance.count({
+              where: { warehouseId: id, quantity: { gt: 0 } },
+            }),
+            tx.stockMovement.count({ where: { warehouseId: id } }),
+            tx.sparePartUnit.count({ where: { warehouseId: id } }),
+          ]);
+        if (partCount || balanceCount || moveCount || unitCount) {
+          throw new BadRequestException(
+            '该仓库已有归属备件、库存余额、单件 SN 或流水记录，无法删除，请先清空/迁移或停用',
+          );
+        }
+        await tx.stockBalance.deleteMany({ where: { warehouseId: id } });
+        await tx.warehouse.delete({ where: { id } });
+        await writeActivity(tx, user, 'warehouse', id, 'DELETE', before, null);
+        return { ok: true };
+      });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+
+  /**
+   * 直接登记从 IDC 设备拆下的故障件进入待 RMA / RMA 中队列（不增加正常可用库存）。
+   * 适用于原机自带配件损坏、未从备件库领用好件直接寄修的场景。
+   */
+  async registerFaultyUnit(user: AuthUser, dto: RegisterFaultyUnitInput) {
+    if (dto.ticketId) await this.platform.ticket(user, dto.ticketId);
+    const serialNumber = dto.serialNumber.trim();
+    if (!serialNumber) throw new BadRequestException('故障件序列号 SN 不能为空');
+    const targetStatus: SparePartUnitStatus =
+      dto.status === 'RMA_OUT' ? 'RMA_OUT' : 'FAULTY';
+    try {
+      const unit = await serializable(this.db, async (tx) => {
+        const part = await tx.sparePart.findUnique({
+          where: { id: dto.sparePartId },
+        });
+        if (!part) throw new NotFoundException('备件不存在');
+
+        const warehouseId = dto.warehouseId?.trim() || part.warehouseId || null;
+        if (warehouseId) {
+          const wh = await tx.warehouse.findUnique({
+            where: { id: warehouseId },
+          });
+          if (!wh) throw new BadRequestException('归属仓库不存在');
+        }
+
+        let datacenterId = dto.datacenterId?.trim() || null;
+        let assetId = dto.assetId?.trim() || null;
+        if (assetId) {
+          const asset = await tx.asset.findUnique({ where: { id: assetId } });
+          if (!asset) throw new BadRequestException('关联设备不存在');
+          if (!datacenterId && asset.datacenterId) {
+            datacenterId = asset.datacenterId;
+          }
+        }
+        if (datacenterId) {
+          const dc = await tx.datacenter.findUnique({
+            where: { id: datacenterId },
+          });
+          if (!dc) throw new BadRequestException('站点不存在');
+        }
+
+        const existing = await tx.sparePartUnit.findUnique({
+          where: { serialNumber },
+        });
+        const commonData = {
+          status: targetStatus,
+          warehouseId,
+          datacenterId,
+          assetId,
+          ticketId: dto.ticketId?.trim() || null,
+          slotLocation: dto.slotLocation?.trim() || null,
+          rmaNumber:
+            targetStatus === 'RMA_OUT' ? dto.rmaNumber?.trim() || null : null,
+          rmaVendor:
+            targetStatus === 'RMA_OUT'
+              ? dto.rmaVendor?.trim() || part.manufacturer || null
+              : null,
+          notes: dto.notes?.trim() || null,
+        };
+
+        let saved: any;
+        if (existing) {
+          if (existing.status === 'IN_STOCK') {
+            throw new BadRequestException(
+              `序列号 ${serialNumber} 当前在正常可用库存中，如需更换出库请在「出入库流水」操作`,
+            );
+          }
+          if (existing.sparePartId !== part.id) {
+            throw new ConflictException(
+              `序列号 ${serialNumber} 已登记在其他备件下，请核对`,
+            );
+          }
+          if (existing.status !== 'INSTALLED') {
+            throw new ConflictException(
+              `序列号 ${serialNumber} 已在故障/RMA 追踪列表中（当前状态：${existing.status}）`,
+            );
+          }
+          saved = await tx.sparePartUnit.update({
+            where: { id: existing.id },
+            data: commonData,
+            include: unitInclude,
+          });
+        } else {
+          saved = await tx.sparePartUnit.create({
+            data: {
+              sparePartId: part.id,
+              serialNumber,
+              ...commonData,
+            },
+            include: unitInclude,
+          });
+        }
+
+        await writeActivity(
+          tx,
+          user,
+          'spare_part',
+          part.id,
+          'FAULTY_REGISTERED',
+          existing,
+          saved,
+        );
+        return saved;
+      });
+      return this.visibleUnit(user, unit);
     } catch (error) {
       databaseError(error);
     }

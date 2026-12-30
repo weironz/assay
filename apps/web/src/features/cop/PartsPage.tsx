@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -19,10 +19,14 @@ import DictionaryModal from './DictionaryModal';
 import PartImportModal from './PartImportModal';
 import UnitRmaModal, { type RmaAction } from './UnitRmaModal';
 import {
+  ActiveFilterBar,
   Activity,
+  ColumnFilterHeader,
   Field,
   Files,
   Failure,
+  FilterOption,
+  InlineSearchInput,
   PageHeading,
   Pager,
   ResourceForm,
@@ -33,11 +37,6 @@ import {
   panel,
   secondary,
 } from './ui';
-
-interface FilterOption {
-  value: string;
-  label: string;
-}
 
 function mergeFilterOptions(
   dictItems: DictionaryItem[] = [],
@@ -62,205 +61,6 @@ function mergeFilterOptions(
     seen.set(key, { value: v, label: v });
   }
   return Array.from(seen.values());
-}
-
-function ColumnFilterHeader({
-  label,
-  value,
-  options,
-  allowText = false,
-  allLabel,
-  filterPlaceholder,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  options: FilterOption[];
-  allowText?: boolean;
-  allLabel: string;
-  filterPlaceholder: string;
-  onChange: (next: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [pos, setPos] = useState<{ top: number; left: number }>({
-    top: 0,
-    left: 0,
-  });
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-
-  const toggle = () => {
-    if (!open && btnRef.current) {
-      const rect = btnRef.current.getBoundingClientRect();
-      const width = 224;
-      const left = Math.min(
-        Math.max(8, rect.left),
-        window.innerWidth - width - 8,
-      );
-      setPos({ top: rect.bottom + 6, left });
-      setQuery(allowText ? value : '');
-    }
-    setOpen((prev) => !prev);
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        popRef.current?.contains(target) ||
-        btnRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    const onScroll = (e: Event) => {
-      if (popRef.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [open]);
-
-  const showSearch = allowText || options.length > 6;
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter(
-      (o) =>
-        o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q),
-    );
-  }, [options, query]);
-
-  const active = !!value;
-
-  return (
-    <th className="whitespace-nowrap pb-2.5 pr-4">
-      <button
-        ref={btnRef}
-        type="button"
-        aria-expanded={open}
-        aria-label={label}
-        onClick={toggle}
-        className={
-          'inline-flex items-center gap-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-gray-800 ' +
-          (active
-            ? 'font-semibold text-brand-700 dark:text-brand-300'
-            : 'text-gray-500')
-        }
-      >
-        <span>{label}</span>
-        <svg
-          className={'h-3.5 w-3.5 ' + (active ? 'text-brand-600 dark:text-brand-300' : 'text-gray-400')}
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <path d="M1.5 2.75A.75.75 0 0 1 2.25 2h11.5a.75.75 0 0 1 .58 1.22L10 8.55v4.2a.75.75 0 0 1-1.14.64l-2.25-1.35a.75.75 0 0 1-.36-.64V8.55L1.67 3.22A.75.75 0 0 1 1.5 2.75Z" />
-        </svg>
-      </button>
-      {open && (
-        <div
-          ref={popRef}
-          style={{ top: pos.top, left: pos.left }}
-          className="fixed z-50 w-56 rounded-lg border border-gray-200 bg-white p-1.5 text-sm font-normal text-gray-800 shadow-lg dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-        >
-          {showSearch && (
-            <form
-              className="mb-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (allowText) {
-                  onChange(query.trim());
-                  setOpen(false);
-                }
-              }}
-            >
-              <input
-                autoFocus
-                type="text"
-                className="w-full rounded border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs focus:border-brand-500 focus:bg-white focus:outline-none dark:border-gray-700 dark:bg-gray-950"
-                placeholder={filterPlaceholder}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </form>
-          )}
-          <ul className="max-h-56 overflow-y-auto py-0.5 text-xs">
-            <li>
-              <button
-                type="button"
-                className={
-                  'flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-gray-800 ' +
-                  (!value ? 'font-semibold text-brand-700 dark:text-brand-300' : '')
-                }
-                onClick={() => {
-                  onChange('');
-                  setOpen(false);
-                }}
-              >
-                <span>{allLabel}</span>
-                {!value && <span>✓</span>}
-              </button>
-            </li>
-            {filtered.map((o) => {
-              const selected =
-                value.toLowerCase() === o.value.toLowerCase();
-              return (
-                <li key={o.value}>
-                  <button
-                    type="button"
-                    className={
-                      'flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left hover:bg-gray-100 dark:hover:bg-gray-800 ' +
-                      (selected
-                        ? 'font-semibold text-brand-700 dark:text-brand-300'
-                        : '')
-                    }
-                    onClick={() => {
-                      onChange(o.value);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="truncate">{o.label}</span>
-                    {selected && <span>✓</span>}
-                  </button>
-                </li>
-              );
-            })}
-            {allowText &&
-              query.trim() &&
-              !filtered.some(
-                (o) => o.value.toLowerCase() === query.trim().toLowerCase(),
-              ) && (
-                <li>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-brand-700 hover:bg-gray-100 dark:text-brand-300 dark:hover:bg-gray-800"
-                    onClick={() => {
-                      onChange(query.trim());
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="truncate">“{query.trim()}”</span>
-                  </button>
-                </li>
-              )}
-          </ul>
-        </div>
-      )}
-    </th>
-  );
 }
 
 function usePartFields(
@@ -507,54 +307,28 @@ export default function PartsPage() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <form
-            className="relative"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSearch(draft.trim());
+          <InlineSearchInput
+            value={draft}
+            placeholder={t('cop.partSearchPlaceholder')}
+            ariaLabel={t('cop.search')}
+            clearLabel={t('cop.resetFilters')}
+            onChange={(val) => {
+              setDraft(val);
+              if (!val.trim() && search) {
+                setSearch('');
+                setPage(1);
+              }
+            }}
+            onSubmit={(val) => {
+              setSearch(val);
               setPage(1);
             }}
-          >
-            <svg
-              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
-              viewBox="0 0 20 20"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                fillRule="evenodd"
-                d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z"
-                clipRule="evenodd"
-              />
-            </svg>
-            <input
-              className={input + ' w-64 pl-8 pr-7 sm:w-72'}
-              aria-label={t('cop.search')}
-              placeholder={t('cop.partSearchPlaceholder')}
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                if (!e.target.value.trim() && search) {
-                  setSearch('');
-                  setPage(1);
-                }
-              }}
-            />
-            {draft && (
-              <button
-                type="button"
-                aria-label={t('cop.resetFilters')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-400 hover:text-gray-600"
-                onClick={() => {
-                  setDraft('');
-                  setSearch('');
-                  setPage(1);
-                }}
-              >
-                ×
-              </button>
-            )}
-          </form>
+            onClear={() => {
+              setDraft('');
+              setSearch('');
+              setPage(1);
+            }}
+          />
           {has('inventory:manage') && (
             <>
               <button
@@ -579,32 +353,11 @@ export default function PartsPage() {
         </div>
       </div>
 
-      {activeTags.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-          {activeTags.map((tag) => (
-            <span
-              key={tag.key}
-              className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300"
-            >
-              {tag.label}
-              <button
-                type="button"
-                className="ml-0.5 hover:text-brand-900 dark:hover:text-white"
-                onClick={tag.clear}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          <button
-            type="button"
-            className="text-gray-500 hover:text-gray-800 hover:underline dark:hover:text-gray-200"
-            onClick={resetFilters}
-          >
-            {t('cop.resetFilters')}
-          </button>
-        </div>
-      )}
+      <ActiveFilterBar
+        tags={activeTags}
+        resetLabel={t('cop.resetFilters')}
+        onReset={resetFilters}
+      />
 
       {parts.isError && <Failure error={parts.error} retry={parts.refetch} />}
       {deleteMut.isError && <Failure error={deleteMut.error} />}

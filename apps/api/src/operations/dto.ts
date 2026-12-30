@@ -226,6 +226,20 @@ export class SparePartUnitRmaInput {
   @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{16,100}$/) idempotencyKey?: string;
 }
 
+export class RegisterFaultyUnitInput {
+  @IsString() @Length(1, 64) sparePartId!: string;
+  @IsString() @Length(1, 160) serialNumber!: string;
+  @IsOptional() @IsString() @MaxLength(64) warehouseId?: string;
+  @IsOptional() @IsString() @MaxLength(64) datacenterId?: string;
+  @IsOptional() @IsString() @MaxLength(64) assetId?: string;
+  @IsOptional() @IsString() @MaxLength(64) ticketId?: string;
+  @IsOptional() @IsString() @MaxLength(120) slotLocation?: string;
+  @IsOptional() @IsIn(['FAULTY', 'RMA_OUT']) status?: string;
+  @IsOptional() @IsString() @MaxLength(120) rmaNumber?: string;
+  @IsOptional() @IsString() @MaxLength(120) rmaVendor?: string;
+  @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+}
+
 export class DictionaryItemInput {
   @IsIn(['category', 'manufacturer', 'model'])
   kind!: string;

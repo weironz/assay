@@ -36,6 +36,7 @@ import {
   PartImportInput,
   PartInput,
   PartQuery,
+  RegisterFaultyUnitInput,
   SparePartUnitQuery,
   SparePartUnitRmaInput,
   WarehouseInput,
@@ -224,6 +225,14 @@ export class OperationsController {
   ) {
     return this.inventory.units(u, q);
   }
+  @Post('spare-part-units/faulty')
+  @RequirePermissions('inventory:manage')
+  registerFaultyUnit(
+    @CurrentUser() u: AuthUser,
+    @Body() d: RegisterFaultyUnitInput,
+  ) {
+    return this.inventory.registerFaultyUnit(u, d);
+  }
   @Patch('spare-part-units/:id/rma')
   @RequirePermissions('inventory:manage')
   rmaUnit(
@@ -250,6 +259,11 @@ export class OperationsController {
     @Body() d: WarehouseInput,
   ) {
     return this.inventory.saveWarehouse(u, d, id);
+  }
+  @Delete('warehouses/:id')
+  @RequirePermissions('inventory:manage')
+  deleteWarehouse(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.inventory.removeWarehouse(u, id);
   }
   @Get('inventory/balances') @RequirePermissions('inventory:read') balances(
     @Query() q: InventoryQuery,

@@ -197,6 +197,14 @@ export const copEn = {
   warehouseId: 'Warehouse',
   warehouseRequiredHint: 'Each spare part must belong to a warehouse.',
   noActiveWarehouse: 'No active warehouse yet. Create one in Warehouses & balances first.',
+  confirmDeleteWarehouse: 'Delete warehouse "{{name}}"? Only empty warehouses with no parts or ledger history can be deleted.',
+  registerFaultyUnit: 'Register faulty / RMA',
+  registerFaultyHint: 'Record a faulty part removed from an IDC device for RMA tracking without increasing available stock. When the replacement returns, receive it into stock.',
+  initialFaultyStatus: 'Initial status',
+  ledgerSearchPlaceholder: 'Search part, SKU, reason, operator, faulty SN…',
+  unitsSearchPlaceholder: 'Search SN, part, RMA number…',
+  warehousesSearchPlaceholder: 'Search warehouse, part, SKU…',
+  assetsSearchPlaceholder: 'Search code, name, SN, model, rack…',
 };
 export const copZhCN = {
   chooseOne: '请选择',
@@ -394,6 +402,14 @@ export const copZhCN = {
   warehouseId: '所属仓库',
   warehouseRequiredHint: '每个备件必须归属到一个仓库。',
   noActiveWarehouse: '当前暂无启用中的仓库，请先到「仓库与分仓余额」新建仓库。',
+  confirmDeleteWarehouse: '确定删除仓库“{{name}}”？仅无归属备件、库存与流水记录的空仓库可删除。',
+  registerFaultyUnit: '登记故障件 / RMA',
+  registerFaultyHint: '登记从机房设备拆下的故障件进入待修 / RMA 队列，不计入正常可用库存；原厂换回良件后再点「换回入库」进入可用库存。',
+  initialFaultyStatus: '初始状态',
+  ledgerSearchPlaceholder: '搜备件 / 编码 / 原因 / 操作人 / 故障 SN…',
+  unitsSearchPlaceholder: '搜序列号 SN / 备件 / RMA 单号…',
+  warehousesSearchPlaceholder: '搜仓库 / 备件 / 编码…',
+  assetsSearchPlaceholder: '搜资产编号 / 名称 / 序列号 / 型号 / 机柜…',
 };
 export const copZhTW = {
   chooseOne: '請選擇',
@@ -591,6 +607,14 @@ export const copZhTW = {
   warehouseId: '所屬倉庫',
   warehouseRequiredHint: '每個備件必須歸屬至一個倉庫。',
   noActiveWarehouse: '目前暫無啟用中的倉庫，請先到「倉庫與分倉餘額」新增倉庫。',
+  confirmDeleteWarehouse: '確定刪除倉庫「{{name}}」？僅無歸屬備件、庫存與流水記錄的空倉庫可刪除。',
+  registerFaultyUnit: '登記故障件 / RMA',
+  registerFaultyHint: '登記從機房設備拆下的故障件進入待修 / RMA 佇列，不計入正常可用庫存；原廠換回良件後再點「換回入庫」進入可用庫存。',
+  initialFaultyStatus: '初始狀態',
+  ledgerSearchPlaceholder: '搜備件 / 編碼 / 原因 / 操作人 / 故障 SN…',
+  unitsSearchPlaceholder: '搜序號 SN / 備件 / RMA 單號…',
+  warehousesSearchPlaceholder: '搜倉庫 / 備件 / 編碼…',
+  assetsSearchPlaceholder: '搜資產編號 / 名稱 / 序號 / 型號 / 機櫃…',
 };
 export const copTh = {
   chooseOne: 'เลือกตัวเลือก',
@@ -788,4 +812,12 @@ export const copTh = {
   warehouseId: 'คลังที่สังกัด',
   warehouseRequiredHint: 'อะไหล่แต่ละรายการต้องสังกัดคลังสินค้า',
   noActiveWarehouse: 'ยังไม่มีคลังที่เปิดใช้งาน กรุณาสร้างคลังในเมนูคลังและยอดคงคลังก่อน',
+  confirmDeleteWarehouse: 'ยืนยันลบคลัง "{{name}}"? ลบได้เฉพาะคลังที่ไม่มีอะไหล่หรือประวัติเคลื่อนไหว',
+  registerFaultyUnit: 'บันทึกชิ้นเสีย / RMA',
+  registerFaultyHint: 'บันทึกชิ้นส่วนที่เสียจากเครื่องใน IDC เพื่อติดตาม RMA โดยไม่เพิ่มยอดสต็อกปกติ เมื่อได้รับชิ้นดีคืนค่อยรับเข้าคลัง',
+  initialFaultyStatus: 'สถานะเริ่มต้น',
+  ledgerSearchPlaceholder: 'ค้นหาอะไหล่ / SKU / เหตุผล / ผู้ดำเนินการ / SN เสีย…',
+  unitsSearchPlaceholder: 'ค้นหา SN / อะไหล่ / เลขที่ RMA…',
+  warehousesSearchPlaceholder: 'ค้นหาคลัง / อะไหล่ / SKU…',
+  assetsSearchPlaceholder: 'ค้นหารหัส / ชื่อ / SN / รุ่น / แร็ค…',
 };
